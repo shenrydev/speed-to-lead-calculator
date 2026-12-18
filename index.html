@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Nothing on this page may contact any server. The browser enforces this. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Speed-to-Lead Calculator</title>
+    <meta
+      name="description"
+      content="See what slow lead follow-up costs in revenue. Runs entirely in your browser. No signup, no tracking."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">Open source GTM tool</p>
+        <h1>Speed-to-Lead Calculator</h1>
+        <p class="lede">
+          See what slow follow-up costs you. Enter your numbers and compare today's response time
+          with the one you could hit.
+        </p>
+        <p class="privacy">
+          <span class="dot" aria-hidden="true"></span>
+          Runs entirely in your browser. Nothing you type leaves this page.
+        </p>
+      </header>
+
+      <div class="layout">
+        <form id="inputs" novalidate>
+          <fieldset>
+            <legend>Your funnel</legend>
+            <div class="field">
+              <label for="leadsPerMonth">Leads per month</label>
+              <input id="leadsPerMonth" type="number" inputmode="decimal" min="0" step="1" value="500" />
+              <p class="error" id="leadsPerMonth-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="conversionRate">Lead to opportunity rate today (%)</label>
+              <input id="conversionRate" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="10" />
+              <p class="error" id="conversionRate-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="closeRate">Opportunity close rate (%)</label>
+              <input id="closeRate" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="20" />
+              <p class="error" id="closeRate-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="dealValue">Average deal value ($)</label>
+              <input id="dealValue" type="number" inputmode="decimal" min="0" step="100" value="5000" />
+              <p class="error" id="dealValue-error" hidden></p>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Response time</legend>
+            <div class="field">
+              <label for="currentMinutes">Today (minutes)</label>
+              <input id="currentMinutes" type="number" inputmode="decimal" min="1" step="1" value="240" />
+              <p class="error" id="currentMinutes-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="targetMinutes">Target (minutes)</label>
+              <input id="targetMinutes" type="number" inputmode="decimal" min="1" step="1" value="5" />
+              <p class="error" id="targetMinutes-error" hidden></p>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Assumption</legend>
+            <div class="field">
+              <label for="decay">Conversion lost each time response time doubles (%)</label>
+              <input
+                id="decay"
+                type="number"
+                inputmode="decimal"
+                min="0"
+                max="90"
+                step="1"
+                value="10"
+                aria-describedby="decay-help"
+              />
+              <p class="help" id="decay-help">
+                This drives the whole result. 10 is a placeholder, not a benchmark. Use your own
+                data if you have it: compare conversion for leads answered fast against leads
+                answered slow.
+              </p>
+              <p class="error" id="decay-error" hidden></p>
+            </div>
+          </fieldset>
+        </form>
+
+        <section aria-labelledby="results-title" class="results">
+          <h2 id="results-title">Result</h2>
+          <div id="result" aria-live="polite">
+            <p class="headline-label" id="gap-label">Revenue left on the table each year</p>
+            <p class="headline" id="annualGap">$0</p>
+            <dl class="stats">
+              <div>
+                <dt>Per month</dt>
+                <dd id="monthlyGap">$0</dd>
+              </div>
+              <div>
+                <dt>Extra deals per month</dt>
+                <dd id="extraDeals">0</dd>
+              </div>
+              <div>
+                <dt>Conversion today</dt>
+                <dd id="currentRate">0%</dd>
+              </div>
+              <div>
+                <dt>Conversion at target</dt>
+                <dd id="targetRate">0%</dd>
+              </div>
+            </dl>
+          </div>
+
+          <h3>By response time</h3>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Response time</th>
+                <th scope="col">Conversion</th>
+                <th scope="col">Monthly revenue</th>
+              </tr>
+            </thead>
+            <tbody id="scenarios"></tbody>
+          </table>
+        </section>
+      </div>
+
+      <footer>
+        <p>
+          Want this wired into your CRM with real response-time data?
+          <a href="https://seankhenry.com/?intent=project#contact" rel="noopener">Talk to Sean Henry</a>.
+        </p>
+        <p>
+          <a href="https://github.com/shenrydev/speed-to-lead-calculator" rel="noopener">Source on GitHub</a>
+          · MIT license · No cookies, no analytics
+        </p>
+      </footer>
+    </main>
+
+    <script src="calc.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
