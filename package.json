@@ -1,0 +1,10 @@
+{
+  "name": "speed-to-lead-calculator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "See what slow lead follow-up costs in revenue. Runs entirely in the browser.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,64 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { calculate, conversionAt } = require("../calc.js");
+
+const base = {
+  leadsPerMonth: 1000,
+  currentMinutes: 240,
+  targetMinutes: 30,
+  conversionRate: 10,
+  closeRate: 20,
+  dealValue: 5000,
+  decay: 10,
+};
+
+function near(actual, expected) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} is not close to ${expected}`);
+}
+
+test("current revenue is leads x conversion x close rate x deal value", () => {
+  const result = calculate(base);
+  near(result.current.revenue, 1000 * 0.1 * 0.2 * 5000);
+});
+
+test("no change in response time means no gap", () => {
+  const result = calculate({ ...base, targetMinutes: 240 });
+  near(result.monthlyGap, 0);
+});
+
+test("halving response time recovers one step of decay", () => {
+  near(conversionAt(120, base), 10 / 0.9);
+});
+
+test("three halvings compound", () => {
+  const result = calculate(base); // 240 to 30 minutes is three halvings
+  near(result.target.conversionRate, 10 / Math.pow(0.9, 3));
+  near(result.annualGap, result.monthlyGap * 12);
+  assert.ok(result.monthlyGap > 0);
+});
+
+test("a slower target produces a negative gap", () => {
+  const result = calculate({ ...base, targetMinutes: 480 });
+  assert.ok(result.monthlyGap < 0);
+});
+
+test("zero decay means response time does not matter", () => {
+  const result = calculate({ ...base, decay: 0 });
+  near(result.monthlyGap, 0);
+});
+
+test("conversion never goes above 100 percent", () => {
+  const result = calculate({ ...base, conversionRate: 90, decay: 50, targetMinutes: 1 });
+  assert.equal(result.target.conversionRate, 100);
+});
+
+test("bad inputs are reported, not calculated", () => {
+  const result = calculate({ ...base, currentMinutes: 0, closeRate: 140, dealValue: NaN });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.problems.map((p) => p.field).sort(), ["closeRate", "currentMinutes", "dealValue"]);
+});
+
+test("scenario table covers five response times", () => {
+  const result = calculate(base);
+  assert.deepEqual(result.scenarios.map((s) => s.minutes), [5, 30, 60, 240, 1440]);
+});
