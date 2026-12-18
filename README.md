@@ -1,1 +1,85 @@
-# speed-to-lead-calculator
+# Speed-to-Lead Calculator
+
+See what slow lead follow-up costs in revenue. Enter your funnel numbers, your response time today, and the response time you could hit. The calculator shows the revenue gap per month and per year.
+
+It runs entirely in your browser. No signup, no API keys, no tracking.
+
+## Use it
+
+**Option 1: download and open.**
+
+1. Click the green **Code** button on GitHub, then **Download ZIP**.
+2. Unzip it.
+3. Double-click `index.html`.
+
+**Option 2: run it from a terminal.**
+
+```bash
+git clone https://github.com/shenrydev/speed-to-lead-calculator.git
+```
+
+```bash
+cd speed-to-lead-calculator && python3 -m http.server 8000
+```
+
+Then open `http://localhost:8000`.
+
+## What you enter
+
+| Input | Meaning |
+|---|---|
+| Leads per month | New inbound leads in a typical month |
+| Lead to opportunity rate today | Share of leads that become real opportunities at your current response time |
+| Opportunity close rate | Share of opportunities that close |
+| Average deal value | Revenue from one closed deal |
+| Response time today | Minutes from lead arriving to first real contact |
+| Target response time | The response time you want to compare against |
+| Conversion lost per doubling | See below |
+
+## How the math works
+
+The model assumes that each time response time doubles, you lose a fixed share of lead conversion.
+
+```
+conversion at T = conversion today x (1 - loss) ^ log2(T / response time today)
+revenue = leads x conversion x close rate x deal value
+```
+
+Example: with a 10% loss per doubling, going from 4 hours to 2 hours lifts a 10% conversion rate to about 11.1%.
+
+**The loss per doubling is an assumption, and it drives the whole result.** The default of 10% is a placeholder, not an industry benchmark. To get your own number, split last quarter's leads into fast and slow response groups and compare their conversion rates.
+
+The model is a planning aid. It does not account for lead quality, time of day, or channel, and it is not a forecast.
+
+## Security
+
+Nothing you type leaves the page, and the browser enforces that. Details and how to verify it are in [SECURITY.md](SECURITY.md).
+
+## Run the tests
+
+Needs Node 20 or newer. No install step.
+
+```bash
+node --test
+```
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | The page |
+| `calc.js` | The math, with no dependencies |
+| `app.js` | Connects the form to the math |
+| `style.css` | Styles, light and dark |
+| `test/calc.test.js` | Tests for the math |
+
+## Want this on real data?
+
+A calculator runs on estimates. The real version measures response time from your CRM, lead by lead, and alerts the team when a lead is waiting.
+
+- **Guidebook:** a step-by-step guide to measuring and fixing speed to lead is in progress.
+- **Build it with me:** [start a conversation](https://seankhenry.com/?intent=project#contact).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
