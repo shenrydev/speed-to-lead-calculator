@@ -74,6 +74,56 @@
             : (Math.round(months * 10) / 10).toString() + " months";
   }
 
+  // The scenario lives in the part of the address after "#". Browsers never
+  // send that part to a server, so a shared link stays between the two people.
+  var shared = fields.concat(["oneTimeCost", "monthlyCost"]);
+
+  function writeHash() {
+    var params = new URLSearchParams();
+    shared.forEach(function (id) {
+      var raw = byId(id).value.trim();
+      if (raw !== "") params.set(id, raw);
+    });
+    history.replaceState(null, "", "#" + params.toString());
+  }
+
+  function readHash() {
+    var params = new URLSearchParams(location.hash.slice(1));
+    shared.forEach(function (id) {
+      var raw = params.get(id);
+      // Only plain numbers are accepted from a link.
+      if (raw !== null && /^\d{1,12}(\.\d{1,6})?$/.test(raw)) byId(id).value = raw;
+    });
+  }
+
+  function copyText(text, doneMessage) {
+    var status = byId("copy-status");
+    function done() {
+      status.textContent = doneMessage;
+      setTimeout(function () {
+        status.textContent = "";
+      }, 2500);
+    }
+    function fallback() {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.className = "offscreen";
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch (error) {}
+      document.body.removeChild(area);
+      if (ok) done();
+      else status.textContent = "Copy did not work. Copy the address bar instead.";
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else fallback();
+  }
+
   function showProblems(problems) {
     fields.forEach(function (id) {
       var problem = problems.filter(function (item) {
@@ -94,6 +144,7 @@
 
   function render() {
     var result = window.SpeedToLead.calculate(readInputs());
+    writeHash();
     showProblems(result.ok ? [] : result.problems);
     byId("result").classList.toggle("stale", !result.ok);
     if (!result.ok) return;
@@ -151,9 +202,14 @@
     render();
   });
 
+  byId("copy-link").addEventListener("click", function () {
+    copyText(location.href, "Link copied.");
+  });
+
   byId("inputs").addEventListener("input", render);
   byId("inputs").addEventListener("submit", function (event) {
     event.preventDefault();
   });
+  readHash();
   render();
 })();

@@ -7,7 +7,7 @@ Nothing leaves your browser.
 - There is no server, no database, no login, no cookies, and no analytics.
 - The page has no third-party scripts, fonts, or images.
 - A content security policy in `index.html` sets `default-src 'none'`. The browser itself refuses any network request the page tries to make, including to this project's author.
-- Nothing is saved. Reload the page and your numbers are gone.
+- Nothing is saved on any server. Your numbers are kept in the page address after the `#` so you can share a scenario as a link. Browsers do not send that part of an address to any server. Anyone you send the link to can see the numbers in it, so share it only with people who should see them.
 
 ## How to check this yourself
 

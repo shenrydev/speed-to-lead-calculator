@@ -230,6 +230,18 @@ details .help {
   cursor: not-allowed;
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 2rem;
+}
+
+.actions .help {
+  margin: 0;
+}
+
 .headline-label {
   margin: 0;
   color: var(--muted);
@@ -306,4 +318,10 @@ footer {
 
 a {
   color: var(--accent);
+}
+
+.offscreen {
+  position: fixed;
+  top: 0;
+  left: -9999px;
 }
