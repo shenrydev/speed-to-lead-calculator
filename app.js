@@ -26,10 +26,10 @@
     return (Math.round(value * 10) / 10).toString() + "%";
   }
 
-  function duration(minutes) {
-    if (minutes < 60) return minutes + " min";
-    if (minutes < 1440) return minutes / 60 + " hr";
-    return minutes / 1440 + " day";
+  var duration = window.SpeedToLead.formatDuration;
+
+  function drawChart() {
+    window.SpeedToLeadChart.draw(byId("chart"), lastInput, window.SpeedToLead.revenueAt, duration);
   }
 
   function readInputs() {
@@ -77,26 +77,38 @@
     return result;
   }
 
-  // The scenario lives in the part of the address after "#". Browsers never
-  // send that part to a server, so a shared link stays between the two people.
+  // A scenario link carries the numbers after the "#", which browsers never send
+  // to a server. The link is only built when someone asks for it. The address
+  // bar is never updated while typing, so the numbers stay out of browser history.
   var shared = fields.concat(["oneTimeCost", "monthlyCost"]);
 
-  function writeHash() {
+  function scenarioLink() {
     var params = new URLSearchParams();
     shared.forEach(function (id) {
       var raw = byId(id).value.trim();
-      if (raw !== "") params.set(id, raw);
+      var value = Number(raw);
+      // Stored as a normalized number so the reader always accepts what was written.
+      if (raw !== "" && isFinite(value) && value >= 0) params.set(id, String(value));
     });
-    history.replaceState(null, "", "#" + params.toString());
+    return location.href.split("#")[0] + "#" + params.toString();
   }
 
+  // Fills the form from a scenario link, then removes the numbers from the address.
   function readHash() {
+    if (location.hash.length < 2) return;
     var params = new URLSearchParams(location.hash.slice(1));
     shared.forEach(function (id) {
       var raw = params.get(id);
-      // Only plain numbers are accepted from a link.
-      if (raw !== null && /^\d{1,12}(\.\d{1,6})?$/.test(raw)) byId(id).value = raw;
+      if (raw === null || !/^[0-9.eE+-]{1,24}$/.test(raw)) return;
+      var value = Number(raw);
+      // The field is set from the parsed number, never from the link's text.
+      if (isFinite(value) && value >= 0) byId(id).value = String(value);
     });
+    try {
+      history.replaceState(null, "", location.href.split("#")[0]);
+    } catch (error) {
+      // Some browsers refuse this for local files. The tool still works.
+    }
   }
 
   function copyText(text, doneMessage) {
@@ -131,7 +143,7 @@
   var lastInput = null;
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(function () {
-      if (lastInput) window.SpeedToLeadChart.draw(byId("chart"), lastInput, window.SpeedToLead.revenueAt);
+      if (lastInput) drawChart();
     }).observe(byId("chart"));
   }
 
@@ -157,7 +169,7 @@
         money.format(input.dealValue) + " average deal, and an assumed " + input.decay +
         "% conversion loss each time response time doubles.",
     );
-    lines.push("Scenario: " + location.href);
+    lines.push("Scenario: " + scenarioLink());
     return lines.join("\n");
   }
 
@@ -181,10 +193,15 @@
 
   function render() {
     var result = window.SpeedToLead.calculate(readInputs());
-    writeHash();
     showProblems(result.ok ? [] : result.problems);
-    byId("result").classList.toggle("stale", !result.ok);
-    if (!result.ok) return;
+    // While an input is invalid, everything on the results side is out of date.
+    byId("results").classList.toggle("stale", !result.ok);
+    byId("copy-link").disabled = !result.ok;
+    byId("copy-summary").disabled = !result.ok;
+    if (!result.ok) {
+      lastSummary = "";
+      return;
+    }
 
     var slower = result.monthlyGap < 0;
     byId("gap-label").textContent = slower
@@ -197,7 +214,7 @@
     byId("targetRate").textContent = percent(result.target.conversionRate);
 
     lastInput = readInputs();
-    window.SpeedToLeadChart.draw(byId("chart"), lastInput, window.SpeedToLead.revenueAt);
+    drawChart();
     var costs = renderPayback(result.monthlyGap);
     lastSummary = buildSummary(readInputs(), result, costs);
 
@@ -243,7 +260,7 @@
   });
 
   byId("copy-link").addEventListener("click", function () {
-    copyText(location.href, "Link copied.");
+    copyText(scenarioLink(), "Link copied.");
   });
 
   byId("copy-summary").addEventListener("click", function () {
@@ -253,6 +270,11 @@
   byId("inputs").addEventListener("input", render);
   byId("inputs").addEventListener("submit", function (event) {
     event.preventDefault();
+  });
+  // A scenario link pasted into a tab that already has the tool open.
+  window.addEventListener("hashchange", function () {
+    readHash();
+    render();
   });
   readHash();
   render();

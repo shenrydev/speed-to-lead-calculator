@@ -45,3 +45,11 @@ test("there are no dependencies to compromise", () => {
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 });
+
+test("typing never changes the address, so inputs stay out of browser history", () => {
+  const app = read("app.js");
+  assert.doesNotMatch(app, /pushState|location\.hash\s*=|location\.assign|location\.replace/);
+  // The one allowed use removes a scenario's numbers from the address after reading them.
+  assert.equal(app.match(/replaceState/g).length, 1);
+  assert.match(app, /replaceState\(null, "", location\.href\.split\("#"\)\[0\]\)/);
+});

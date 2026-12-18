@@ -106,7 +106,19 @@
     };
   }
 
+  // "45 min", "1.7 hr", "2 days". Shared by the page, the chart, and the summary.
+  function formatDuration(minutes) {
+    function tidy(value) {
+      return (Math.round(value * 10) / 10).toString();
+    }
+    if (minutes < 60) return tidy(minutes) + " min";
+    if (minutes < 1440) return tidy(minutes / 60) + " hr";
+    var days = tidy(minutes / 1440);
+    return days + (days === "1" ? " day" : " days");
+  }
+
   var api = {
+    formatDuration: formatDuration,
     payback: payback,
     revenueAt: revenueAt,
     calculate: calculate,

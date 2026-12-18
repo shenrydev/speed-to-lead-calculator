@@ -25,12 +25,6 @@
     return node;
   }
 
-  function duration(minutes) {
-    if (minutes < 60) return Math.round(minutes) + " min";
-    if (minutes < 1440) return Math.round((minutes / 60) * 10) / 10 + " hr";
-    return Math.round((minutes / 1440) * 10) / 10 + " day";
-  }
-
   // "Nice" upper bound for the revenue axis: 1, 2, or 5 times a power of ten.
   function niceMax(value) {
     if (value <= 0) return 1;
@@ -39,8 +33,8 @@
     return (scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10) * power;
   }
 
-  function draw(container, input, revenueAt) {
-    var width = Math.max(container.clientWidth, 260);
+  function draw(container, input, revenueAt, duration) {
+    var width = Math.max(container.clientWidth, 200);
     var plotW = width - PAD.left - PAD.right;
     var plotH = HEIGHT - PAD.top - PAD.bottom;
     var maxMinutes = Math.max(1440, input.currentMinutes, input.targetMinutes);

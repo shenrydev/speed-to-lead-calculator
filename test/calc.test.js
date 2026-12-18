@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculate, conversionAt, deriveDecay, payback } = require("../calc.js");
+const { calculate, conversionAt, deriveDecay, payback, formatDuration } = require("../calc.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -111,4 +111,14 @@ test("oversized inputs are rejected so results stay finite", () => {
 test("largest allowed inputs still give finite numbers", () => {
   const result = calculate({ ...base, leadsPerMonth: 1e9, dealValue: 1e12, currentMinutes: 525600, targetMinutes: 1, decay: 90 });
   assert.ok(Number.isFinite(result.annualGap));
+});
+
+test("durations are rounded and pluralized", () => {
+  assert.equal(formatDuration(5), "5 min");
+  assert.equal(formatDuration(2.5), "2.5 min");
+  assert.equal(formatDuration(60), "1 hr");
+  assert.equal(formatDuration(100), "1.7 hr");
+  assert.equal(formatDuration(1440), "1 day");
+  assert.equal(formatDuration(2880), "2 days");
+  assert.equal(formatDuration(2000), "1.4 days");
 });

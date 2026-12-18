@@ -258,7 +258,8 @@ details .help {
   overflow-wrap: anywhere;
 }
 
-.stale {
+/* Results that no longer match the form are dimmed until the inputs are valid again. */
+.stale > :not(h2) {
   opacity: 0.45;
 }
 
