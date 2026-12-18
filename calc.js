@@ -8,6 +8,7 @@
   "use strict";
 
   var MIN_MINUTES = 1;
+  var MAX_MINUTES = 525600; // one year. Upper limits keep every result a finite number.
 
   function isNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -23,12 +24,12 @@
       else if (max !== undefined && value > max)
         problems.push({ field: key, message: label + " must be " + max + " or less." });
     }
-    check("leadsPerMonth", "Leads per month", 0);
-    check("currentMinutes", "Current response time", MIN_MINUTES);
-    check("targetMinutes", "Target response time", MIN_MINUTES);
+    check("leadsPerMonth", "Leads per month", 0, 1e9);
+    check("currentMinutes", "Current response time", MIN_MINUTES, MAX_MINUTES);
+    check("targetMinutes", "Target response time", MIN_MINUTES, MAX_MINUTES);
     check("conversionRate", "Lead to opportunity rate", 0, 100);
     check("closeRate", "Close rate", 0, 100);
-    check("dealValue", "Average deal value", 0);
+    check("dealValue", "Average deal value", 0, 1e12);
     check("decay", "Conversion lost per doubling", 0, 90);
     return problems;
   }
@@ -94,6 +95,7 @@
   function payback(monthlyGap, oneTimeCost, monthlyCost) {
     if (!isNumber(oneTimeCost) || oneTimeCost < 0 || !isNumber(monthlyCost) || monthlyCost < 0)
       return { ok: false, message: "Costs must be zero or more." };
+    if (oneTimeCost > 1e15 || monthlyCost > 1e15) return { ok: false, message: "That cost is too large." };
     var netMonthly = monthlyGap - monthlyCost;
     return {
       ok: true,

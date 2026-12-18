@@ -100,3 +100,15 @@ test("payback with no one-time cost is immediate", () => {
 test("payback rejects negative costs", () => {
   assert.equal(payback(5000, -1, 0).ok, false);
 });
+
+test("oversized inputs are rejected so results stay finite", () => {
+  const result = calculate({ ...base, leadsPerMonth: 1e300, dealValue: 1e300, currentMinutes: 1e9 });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.problems.map((p) => p.field).sort(), ["currentMinutes", "dealValue", "leadsPerMonth"]);
+  assert.equal(payback(1000, 1e300, 0).ok, false);
+});
+
+test("largest allowed inputs still give finite numbers", () => {
+  const result = calculate({ ...base, leadsPerMonth: 1e9, dealValue: 1e12, currentMinutes: 525600, targetMinutes: 1, decay: 90 });
+  assert.ok(Number.isFinite(result.annualGap));
+});
