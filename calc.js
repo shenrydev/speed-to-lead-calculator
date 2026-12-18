@@ -106,6 +106,7 @@
 
   var api = {
     payback: payback,
+    revenueAt: revenueAt,
     calculate: calculate,
     validate: validate,
     conversionAt: conversionAt,

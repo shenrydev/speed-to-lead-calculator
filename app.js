@@ -127,6 +127,14 @@
     } else fallback();
   }
 
+  // The chart is drawn at the real pixel width, so redraw it when that changes.
+  var lastInput = null;
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(function () {
+      if (lastInput) window.SpeedToLeadChart.draw(byId("chart"), lastInput, window.SpeedToLead.revenueAt);
+    }).observe(byId("chart"));
+  }
+
   // A plain-text version of the result, for pasting into chat or email.
   var lastSummary = "";
   function buildSummary(input, result, costs) {
@@ -188,6 +196,8 @@
     byId("currentRate").textContent = percent(result.current.conversionRate);
     byId("targetRate").textContent = percent(result.target.conversionRate);
 
+    lastInput = readInputs();
+    window.SpeedToLeadChart.draw(byId("chart"), lastInput, window.SpeedToLead.revenueAt);
     var costs = renderPayback(result.monthlyGap);
     lastSummary = buildSummary(readInputs(), result, costs);
 
