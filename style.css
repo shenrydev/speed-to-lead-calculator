@@ -397,3 +397,29 @@ a {
 .chart-hover {
   pointer-events: none;
 }
+
+/* Shown only once guard.js confirms the page is not inside another site's frame. */
+main {
+  visibility: hidden;
+}
+
+.ready main {
+  visibility: visible;
+}
+
+.framed main {
+  display: none;
+}
+
+.framed-note {
+  display: none;
+  padding: 2rem 1.25rem;
+}
+
+.framed .framed-note {
+  display: block;
+}
+
+.noscript-note {
+  padding: 2rem 1.25rem;
+}

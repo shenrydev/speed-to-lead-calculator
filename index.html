@@ -6,7 +6,7 @@
     <!-- Nothing on this page may contact any server. The browser enforces this. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <title>Speed-to-Lead Calculator</title>
@@ -15,8 +15,14 @@
       content="See what slow lead follow-up costs in revenue. Runs entirely in your browser. No signup, no tracking."
     />
     <link rel="stylesheet" href="style.css" />
+    <script src="guard.js"></script>
   </head>
   <body>
+    <p class="framed-note">
+      This tool only runs on its own page.
+      <a href="https://shenrydev.github.io/speed-to-lead-calculator/" target="_top" rel="noopener">Open the Speed-to-Lead Calculator</a>.
+    </p>
+    <noscript><p class="noscript-note">This calculator needs JavaScript. All of it runs in your browser.</p></noscript>
     <main>
       <header>
         <p class="eyebrow">Open source GTM tool</p>
