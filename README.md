@@ -4,6 +4,10 @@ See what slow lead follow-up costs in revenue. Enter your funnel numbers, your r
 
 It runs entirely in your browser. No signup, no API keys, no tracking.
 
+**[Try the live demo](https://shenrydev.github.io/speed-to-lead-calculator/)**
+
+[![The calculator showing a revenue gap, payback figures, and a chart of revenue by response time](docs/screenshot.png)](https://shenrydev.github.io/speed-to-lead-calculator/)
+
 ## What it does
 
 - **Revenue gap:** per month and per year, between your response time today and your target.
@@ -14,13 +18,15 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 
 ## Use it
 
-**Option 1: download and open.**
+**Option 1: use the [live demo](https://shenrydev.github.io/speed-to-lead-calculator/).** Nothing to install.
+
+**Option 2: download and open.**
 
 1. Click the green **Code** button on GitHub, then **Download ZIP**.
 2. Unzip it.
 3. Double-click `index.html`.
 
-**Option 2: run it from a terminal.**
+**Option 3: run it from a terminal.**
 
 ```bash
 git clone https://github.com/shenrydev/speed-to-lead-calculator.git
@@ -86,8 +92,10 @@ node --test
 | `calc.js` | The math, with no dependencies |
 | `app.js` | Connects the form to the math |
 | `chart.js` | Draws the chart as plain SVG |
+| `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
 | `test/calc.test.js` | Tests for the math |
+| `test/security.test.js` | Tests that the security promises still hold |
 
 ## Want this on real data?
 
