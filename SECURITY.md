@@ -13,7 +13,7 @@ Nothing leaves your browser.
 
 1. Open the page, then open your browser's developer tools and select the Network tab.
 2. Type in the form. No requests appear.
-3. Read the source. It is three small files: `index.html`, `calc.js`, `app.js`.
+3. Read the source. It is four small files: `index.html`, `calc.js`, `chart.js`, `app.js`.
 
 You can also download the repo, turn off your internet connection, and open `index.html`. It works the same.
 
