@@ -59,7 +59,9 @@
     error.hidden = result.ok;
     if (!result.ok) error.textContent = result.message;
     byId("payback").hidden = !result.ok || (oneTime === 0 && monthly === 0);
-    if (!result.ok) return;
+    if (!result.ok) return result;
+    result.oneTime = oneTime;
+    result.monthly = monthly;
 
     var months = result.paybackMonths;
     byId("netMonthly").textContent = signedMoney(result.netMonthly);
@@ -72,6 +74,7 @@
           : months < 1
             ? "Under 1 month"
             : (Math.round(months * 10) / 10).toString() + " months";
+    return result;
   }
 
   // The scenario lives in the part of the address after "#". Browsers never
@@ -124,6 +127,32 @@
     } else fallback();
   }
 
+  // A plain-text version of the result, for pasting into chat or email.
+  var lastSummary = "";
+  function buildSummary(input, result, costs) {
+    var slower = result.monthlyGap < 0;
+    var lines = [
+      "Speed-to-lead estimate",
+      "",
+      "Response time: " + duration(input.currentMinutes) + " today, " + duration(input.targetMinutes) + " target",
+      (slower ? "Revenue lost per year: " : "Revenue gap per year: ") + money.format(Math.abs(result.annualGap)),
+      "Per month: " + money.format(Math.abs(result.monthlyGap)),
+      "Conversion: " + percent(result.current.conversionRate) + " today, " + percent(result.target.conversionRate) + " at target",
+    ];
+    if (costs && costs.ok && (costs.oneTime > 0 || costs.monthly > 0)) {
+      lines.push("Net gain per month after costs: " + signedMoney(costs.netMonthly));
+      lines.push("First-year net: " + signedMoney(costs.firstYearNet));
+    }
+    lines.push("");
+    lines.push(
+      "Based on " + input.leadsPerMonth + " leads a month, a " + input.closeRate + "% close rate, a " +
+        money.format(input.dealValue) + " average deal, and an assumed " + input.decay +
+        "% conversion loss each time response time doubles.",
+    );
+    lines.push("Scenario: " + location.href);
+    return lines.join("\n");
+  }
+
   function showProblems(problems) {
     fields.forEach(function (id) {
       var problem = problems.filter(function (item) {
@@ -159,7 +188,8 @@
     byId("currentRate").textContent = percent(result.current.conversionRate);
     byId("targetRate").textContent = percent(result.target.conversionRate);
 
-    renderPayback(result.monthlyGap);
+    var costs = renderPayback(result.monthlyGap);
+    lastSummary = buildSummary(readInputs(), result, costs);
 
     var body = byId("scenarios");
     body.textContent = "";
@@ -204,6 +234,10 @@
 
   byId("copy-link").addEventListener("click", function () {
     copyText(location.href, "Link copied.");
+  });
+
+  byId("copy-summary").addEventListener("click", function () {
+    if (lastSummary) copyText(lastSummary, "Summary copied.");
   });
 
   byId("inputs").addEventListener("input", render);
