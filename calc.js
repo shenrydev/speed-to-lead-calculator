@@ -89,7 +89,23 @@
     return { ok: true, decay: decay };
   }
 
+  // What the faster response time costs, set against what it earns.
+  // Payback is the months of net gain needed to cover the one-time cost.
+  function payback(monthlyGap, oneTimeCost, monthlyCost) {
+    if (!isNumber(oneTimeCost) || oneTimeCost < 0 || !isNumber(monthlyCost) || monthlyCost < 0)
+      return { ok: false, message: "Costs must be zero or more." };
+    var netMonthly = monthlyGap - monthlyCost;
+    return {
+      ok: true,
+      netMonthly: netMonthly,
+      firstYearNet: netMonthly * 12 - oneTimeCost,
+      // null means it never pays back at these numbers.
+      paybackMonths: netMonthly > 0 ? oneTimeCost / netMonthly : null,
+    };
+  }
+
   var api = {
+    payback: payback,
     calculate: calculate,
     validate: validate,
     conversionAt: conversionAt,

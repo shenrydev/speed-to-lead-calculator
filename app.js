@@ -41,6 +41,39 @@
     return input;
   }
 
+  function signedMoney(value) {
+    return (value < 0 ? "-" : "") + money.format(Math.abs(value));
+  }
+
+  function readCost(id) {
+    var raw = byId(id).value.trim();
+    return raw === "" ? 0 : Number(raw);
+  }
+
+  // The "After costs" block only appears once a cost is entered.
+  function renderPayback(monthlyGap) {
+    var oneTime = readCost("oneTimeCost");
+    var monthly = readCost("monthlyCost");
+    var result = window.SpeedToLead.payback(monthlyGap, oneTime, monthly);
+    var error = byId("cost-error");
+    error.hidden = result.ok;
+    if (!result.ok) error.textContent = result.message;
+    byId("payback").hidden = !result.ok || (oneTime === 0 && monthly === 0);
+    if (!result.ok) return;
+
+    var months = result.paybackMonths;
+    byId("netMonthly").textContent = signedMoney(result.netMonthly);
+    byId("firstYearNet").textContent = signedMoney(result.firstYearNet);
+    byId("paybackMonths").textContent =
+      months === null
+        ? "Does not pay back"
+        : months === 0
+          ? "Immediate"
+          : months < 1
+            ? "Under 1 month"
+            : (Math.round(months * 10) / 10).toString() + " months";
+  }
+
   function showProblems(problems) {
     fields.forEach(function (id) {
       var problem = problems.filter(function (item) {
@@ -74,6 +107,8 @@
     byId("extraDeals").textContent = (Math.round(result.extraDealsPerMonth * 10) / 10).toString();
     byId("currentRate").textContent = percent(result.current.conversionRate);
     byId("targetRate").textContent = percent(result.target.conversionRate);
+
+    renderPayback(result.monthlyGap);
 
     var body = byId("scenarios");
     body.textContent = "";

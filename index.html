@@ -72,6 +72,22 @@
           </fieldset>
 
           <fieldset>
+            <legend>Cost to get there (optional)</legend>
+            <div class="pair">
+              <div class="field">
+                <label for="oneTimeCost">One-time cost ($)</label>
+                <input id="oneTimeCost" type="number" inputmode="decimal" min="0" step="100" placeholder="0" />
+              </div>
+              <div class="field">
+                <label for="monthlyCost">Added monthly cost ($)</label>
+                <input id="monthlyCost" type="number" inputmode="decimal" min="0" step="100" placeholder="0" />
+              </div>
+            </div>
+            <p class="help">Tools, setup, or extra coverage needed to hit the target response time.</p>
+            <p class="error" id="cost-error" hidden></p>
+          </fieldset>
+
+          <fieldset>
             <legend>Assumption</legend>
             <div class="field">
               <label for="decay">Conversion lost each time response time doubles (%)</label>
@@ -143,6 +159,24 @@
               <div>
                 <dt>Conversion at target</dt>
                 <dd id="targetRate">0%</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div id="payback" hidden>
+            <h3>After costs</h3>
+            <dl class="stats">
+              <div>
+                <dt>Net gain per month</dt>
+                <dd id="netMonthly">$0</dd>
+              </div>
+              <div>
+                <dt>Payback</dt>
+                <dd id="paybackMonths">0</dd>
+              </div>
+              <div>
+                <dt>First-year net</dt>
+                <dd id="firstYearNet">$0</dd>
               </div>
             </dl>
           </div>

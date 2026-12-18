@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculate, conversionAt, deriveDecay } = require("../calc.js");
+const { calculate, conversionAt, deriveDecay, payback } = require("../calc.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -78,4 +78,25 @@ test("derived decay rejects data with no loss or a bad order", () => {
   assert.equal(deriveDecay({ fastMinutes: 5, fastRate: 10, slowMinutes: 60, slowRate: 12 }).ok, false);
   assert.equal(deriveDecay({ fastMinutes: 60, fastRate: 10, slowMinutes: 5, slowRate: 8 }).ok, false);
   assert.equal(deriveDecay({ fastMinutes: 5, fastRate: NaN, slowMinutes: 60, slowRate: 8 }).ok, false);
+});
+
+test("payback divides the one-time cost by the net monthly gain", () => {
+  const result = payback(10000, 30000, 4000);
+  near(result.netMonthly, 6000);
+  near(result.paybackMonths, 5);
+  near(result.firstYearNet, 6000 * 12 - 30000);
+});
+
+test("payback is null when running cost eats the gain", () => {
+  const result = payback(3000, 10000, 3000);
+  assert.equal(result.paybackMonths, null);
+  near(result.firstYearNet, -10000);
+});
+
+test("payback with no one-time cost is immediate", () => {
+  near(payback(5000, 0, 1000).paybackMonths, 0);
+});
+
+test("payback rejects negative costs", () => {
+  assert.equal(payback(5000, -1, 0).ok, false);
 });
