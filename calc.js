@@ -68,7 +68,33 @@
     };
   }
 
-  var api = { calculate: calculate, validate: validate, conversionAt: conversionAt };
+  // Works out the "conversion lost per doubling" figure from two groups of
+  // leads: ones answered fast and ones answered slow.
+  function deriveDecay(sample) {
+    var keys = ["fastMinutes", "fastRate", "slowMinutes", "slowRate"];
+    for (var i = 0; i < keys.length; i++) {
+      if (!isNumber(sample[keys[i]])) return { ok: false, message: "Fill in all four numbers." };
+    }
+    if (sample.fastMinutes < MIN_MINUTES) return { ok: false, message: "Fast response time must be at least 1 minute." };
+    if (sample.slowMinutes <= sample.fastMinutes)
+      return { ok: false, message: "The slow response time must be longer than the fast one." };
+    if (sample.fastRate <= 0 || sample.fastRate > 100 || sample.slowRate < 0 || sample.slowRate > 100)
+      return { ok: false, message: "Conversion rates must be between 0 and 100." };
+    if (sample.slowRate >= sample.fastRate)
+      return { ok: false, message: "Your slow leads convert as well as your fast ones. This data shows no loss from waiting." };
+
+    var doublings = Math.log2(sample.slowMinutes / sample.fastMinutes);
+    var decay = (1 - Math.pow(sample.slowRate / sample.fastRate, 1 / doublings)) * 100;
+    if (decay > 90) return { ok: false, message: "That is a loss of over 90% per doubling. Check the numbers." };
+    return { ok: true, decay: decay };
+  }
+
+  var api = {
+    calculate: calculate,
+    validate: validate,
+    conversionAt: conversionAt,
+    deriveDecay: deriveDecay,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SpeedToLead = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

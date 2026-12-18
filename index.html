@@ -92,6 +92,33 @@
               </p>
               <p class="error" id="decay-error" hidden></p>
             </div>
+            <details id="derive">
+              <summary>Work it out from your own data</summary>
+              <p class="help">
+                Split recent leads into two groups by how fast they were answered. Enter the typical
+                response time and the lead to opportunity rate for each group.
+              </p>
+              <div class="pair">
+                <div class="field">
+                  <label for="fastMinutes">Fast group: response time (minutes)</label>
+                  <input id="fastMinutes" type="number" inputmode="decimal" min="1" step="1" />
+                </div>
+                <div class="field">
+                  <label for="fastRate">Fast group: conversion (%)</label>
+                  <input id="fastRate" type="number" inputmode="decimal" min="0" max="100" step="0.1" />
+                </div>
+                <div class="field">
+                  <label for="slowMinutes">Slow group: response time (minutes)</label>
+                  <input id="slowMinutes" type="number" inputmode="decimal" min="1" step="1" />
+                </div>
+                <div class="field">
+                  <label for="slowRate">Slow group: conversion (%)</label>
+                  <input id="slowRate" type="number" inputmode="decimal" min="0" max="100" step="0.1" />
+                </div>
+              </div>
+              <p id="derive-result" class="help" aria-live="polite"></p>
+              <button type="button" id="derive-apply" class="button" disabled>Use this number</button>
+            </details>
           </fieldset>
         </form>
 

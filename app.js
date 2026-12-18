@@ -91,6 +91,31 @@
     });
   }
 
+  // "Work it out from your own data": derive the decay figure from two lead groups.
+  var derived = null;
+  function renderDerived() {
+    var sample = {};
+    ["fastMinutes", "fastRate", "slowMinutes", "slowRate"].forEach(function (id) {
+      var raw = byId(id).value.trim();
+      sample[id] = raw === "" ? NaN : Number(raw);
+    });
+    var result = window.SpeedToLead.deriveDecay(sample);
+    derived = result.ok ? Math.round(result.decay * 10) / 10 : null;
+    byId("derive-apply").disabled = derived === null;
+    byId("derive-result").textContent = result.ok
+      ? "Your data shows a " + derived + "% loss each time response time doubles."
+      : result.message;
+  }
+  byId("derive").addEventListener("input", function (event) {
+    event.stopPropagation(); // these fields do not feed the main result directly
+    renderDerived();
+  });
+  byId("derive-apply").addEventListener("click", function () {
+    if (derived === null) return;
+    byId("decay").value = String(derived);
+    render();
+  });
+
   byId("inputs").addEventListener("input", render);
   byId("inputs").addEventListener("submit", function (event) {
     event.preventDefault();

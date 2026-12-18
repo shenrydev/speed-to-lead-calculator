@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculate, conversionAt } = require("../calc.js");
+const { calculate, conversionAt, deriveDecay } = require("../calc.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -61,4 +61,21 @@ test("bad inputs are reported, not calculated", () => {
 test("scenario table covers five response times", () => {
   const result = calculate(base);
   assert.deepEqual(result.scenarios.map((s) => s.minutes), [5, 30, 60, 240, 1440]);
+});
+
+test("derived decay matches a known case", () => {
+  // One doubling, 10% down to 9%: a 10% loss per doubling.
+  near(deriveDecay({ fastMinutes: 30, fastRate: 10, slowMinutes: 60, slowRate: 9 }).decay, 10);
+});
+
+test("derived decay round-trips through the model", () => {
+  const derived = deriveDecay({ fastMinutes: 5, fastRate: 18, slowMinutes: 240, slowRate: 10 });
+  const input = { ...base, currentMinutes: 240, conversionRate: 10, decay: derived.decay };
+  near(conversionAt(5, input), 18);
+});
+
+test("derived decay rejects data with no loss or a bad order", () => {
+  assert.equal(deriveDecay({ fastMinutes: 5, fastRate: 10, slowMinutes: 60, slowRate: 12 }).ok, false);
+  assert.equal(deriveDecay({ fastMinutes: 60, fastRate: 10, slowMinutes: 5, slowRate: 8 }).ok, false);
+  assert.equal(deriveDecay({ fastMinutes: 5, fastRate: NaN, slowMinutes: 60, slowRate: 8 }).ok, false);
 });
