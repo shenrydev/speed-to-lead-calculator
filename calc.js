@@ -114,8 +114,8 @@
 
   // Folds groups of leads with different response times into one response time
   // that loses the same conversion as the mix does. Each segment is
-  // { name, leads, minutes }. Slow groups pull the result up more than a plain
-  // average would when the decay is steep.
+  // { name, leads, minutes }. The result is at or below the plain average,
+  // because conversion falls fastest in the first minutes.
   function blend(segments, decay) {
     if (!isNumber(decay) || decay < 0 || decay > 90) return { ok: false, message: "Set the conversion loss first." };
     if (!segments || segments.length === 0) return { ok: false, message: "Add at least one group of leads." };
