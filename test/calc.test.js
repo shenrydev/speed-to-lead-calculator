@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculate, conversionAt, deriveDecay, payback, formatDuration } = require("../calc.js");
+const { calculate, conversionAt, deriveDecay, payback, formatDuration, blend, segmentGaps, responseStats } = require("../calc.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -121,4 +121,70 @@ test("durations are rounded and pluralized", () => {
   assert.equal(formatDuration(1440), "1 day");
   assert.equal(formatDuration(2880), "2 days");
   assert.equal(formatDuration(2000), "1.4 days");
+});
+
+test("one group blends to its own response time", () => {
+  const result = blend([{ name: "All", leads: 500, minutes: 240 }], 10);
+  assert.equal(result.leads, 500);
+  near(result.effectiveMinutes, 240);
+});
+
+test("a blend sits between its groups and loses the same conversion as the mix", () => {
+  const groups = [
+    { name: "Day", leads: 700, minutes: 30 },
+    { name: "Night", leads: 300, minutes: 720 },
+  ];
+  const result = blend(groups, 10);
+  assert.ok(result.effectiveMinutes > 30 && result.effectiveMinutes < 720);
+  const mixed = { ...base, currentMinutes: result.effectiveMinutes, conversionRate: 10 };
+  const fast = conversionAt(30, mixed);
+  const slow = conversionAt(720, mixed);
+  near((700 * fast + 300 * slow) / 1000, 10);
+});
+
+test("with no decay a blend is the plain average", () => {
+  near(blend([{ leads: 1, minutes: 10 }, { leads: 3, minutes: 50 }], 0).effectiveMinutes, 40);
+});
+
+test("a blend refuses bad groups", () => {
+  assert.equal(blend([], 10).ok, false);
+  assert.equal(blend([{ leads: 5, minutes: 0 }], 10).ok, false);
+  assert.equal(blend([{ leads: -1, minutes: 5 }], 10).ok, false);
+  assert.equal(blend([{ leads: 0, minutes: 5 }], 10).ok, false);
+  assert.equal(blend([{ leads: 5, minutes: 5 }], NaN).ok, false);
+});
+
+test("the gaps of the groups add up to the whole gap", () => {
+  const groups = [
+    { name: "Day", leads: 700, minutes: 30 },
+    { name: "Night", leads: 300, minutes: 720 },
+  ];
+  const mix = blend(groups, 10);
+  const input = { ...base, leadsPerMonth: mix.leads, currentMinutes: mix.effectiveMinutes, targetMinutes: 5 };
+  const parts = segmentGaps(input, groups);
+  near(parts[0].monthlyGap + parts[1].monthlyGap, calculate(input).monthlyGap);
+  assert.ok(parts[1].monthlyGap / 300 > parts[0].monthlyGap / 700);
+});
+
+test("a group already faster than the target shows a negative gap", () => {
+  const groups = [{ name: "Chat", leads: 100, minutes: 2 }, { name: "Form", leads: 100, minutes: 600 }];
+  const mix = blend(groups, 10);
+  const input = { ...base, leadsPerMonth: mix.leads, currentMinutes: mix.effectiveMinutes, targetMinutes: 5 };
+  assert.ok(segmentGaps(input, groups)[0].monthlyGap < 0);
+});
+
+test("response time stats give the median, the spread, and the share on target", () => {
+  const stats = responseStats([2, 4, 10, 45, 300, 3000, NaN, -1], 5, 10);
+  assert.equal(stats.count, 6);
+  assert.equal(stats.skipped, 2);
+  assert.equal(stats.median, 27.5);
+  assert.equal(stats.p90, 3000);
+  near(stats.withinTarget, 2 / 6);
+  assert.deepEqual(stats.buckets.map((b) => b.count), [2, 1, 1, 0, 1, 1]);
+  near(stats.effectiveMinutes, blend([2, 4, 10, 45, 300, 3000].map((m) => ({ leads: 1, minutes: m })), 10).effectiveMinutes);
+});
+
+test("response times under a minute count as one minute, and an empty list is refused", () => {
+  assert.equal(responseStats([0, 0.2], 5, 10).median, 1);
+  assert.equal(responseStats(["x"], 5, 10).ok, false);
 });
