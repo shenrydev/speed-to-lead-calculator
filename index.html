@@ -33,7 +33,7 @@
         </p>
         <p class="privacy">
           <span class="dot" aria-hidden="true"></span>
-          Runs entirely in your browser. Nothing you type leaves this page.
+          Runs entirely in your browser. Nothing you type or upload leaves this page.
         </p>
       </header>
 
@@ -41,6 +41,16 @@
         <form id="inputs" novalidate>
           <fieldset>
             <legend>Your funnel</legend>
+            <div class="field">
+              <label for="currency">Currency</label>
+              <select id="currency">
+                <option value="USD">US dollar ($)</option>
+                <option value="EUR">Euro (€)</option>
+                <option value="GBP">British pound (£)</option>
+                <option value="CAD">Canadian dollar (CA$)</option>
+                <option value="AUD">Australian dollar (A$)</option>
+              </select>
+            </div>
             <div class="field">
               <label for="leadsPerMonth">Leads per month</label>
               <input id="leadsPerMonth" type="number" inputmode="decimal" min="0" step="1" value="500" />
@@ -57,7 +67,7 @@
               <p class="error" id="closeRate-error" hidden></p>
             </div>
             <div class="field">
-              <label for="dealValue">Average deal value ($)</label>
+              <label for="dealValue">Average deal value</label>
               <input id="dealValue" type="number" inputmode="decimal" min="0" step="100" value="5000" />
               <p class="error" id="dealValue-error" hidden></p>
             </div>
@@ -75,17 +85,89 @@
               <input id="targetMinutes" type="number" inputmode="decimal" min="1" step="1" value="5" />
               <p class="error" id="targetMinutes-error" hidden></p>
             </div>
+            <div class="field">
+              <label for="breakdown">Break leads into groups</label>
+              <select id="breakdown" aria-describedby="breakdown-help">
+                <option value="none">No breakdown</option>
+                <option value="hours">Business hours and after hours</option>
+                <option value="sources">By lead source</option>
+              </select>
+              <p class="help" id="breakdown-help">
+                One average hides your slowest leads. Split them to see where the gap comes from.
+              </p>
+            </div>
+            <div id="hours-fields" hidden>
+              <p class="help">"Today" above is your business hours response time.</p>
+              <div class="pair">
+                <div class="field">
+                  <label for="afterShare">Leads that arrive after hours (%)</label>
+                  <input id="afterShare" type="number" inputmode="decimal" min="0" max="100" step="1" value="30" />
+                </div>
+                <div class="field">
+                  <label for="afterMinutes">After hours response time (minutes)</label>
+                  <input id="afterMinutes" type="number" inputmode="decimal" min="1" step="1" value="720" />
+                </div>
+              </div>
+            </div>
+            <div id="source-fields" hidden>
+              <p class="help">
+                Each source has its own lead count and response time. They replace "Leads per month"
+                and "Today" above.
+              </p>
+              <div id="source-rows"></div>
+              <button type="button" id="source-add" class="button">Add a source</button>
+            </div>
+            <p class="error" id="breakdown-error" role="alert" hidden></p>
+            <details id="real">
+              <summary>Use real response times from a CSV</summary>
+              <p class="help">
+                Export leads with a column that holds the time to first response. The file is read
+                in your browser and never uploaded.
+              </p>
+              <div class="field">
+                <label for="real-file">CSV file</label>
+                <input id="real-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+              </div>
+              <div id="real-tools" hidden>
+                <div class="pair">
+                  <div class="field">
+                    <label for="real-column">Response time column</label>
+                    <select id="real-column"></select>
+                  </div>
+                  <div class="field">
+                    <label for="real-unit">The column is in</label>
+                    <select id="real-unit">
+                      <option value="1">Minutes</option>
+                      <option value="0.0166666666666667">Seconds</option>
+                      <option value="60">Hours</option>
+                    </select>
+                  </div>
+                </div>
+                <table id="real-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Answered in</th>
+                      <th scope="col">Leads</th>
+                      <th scope="col">Share</th>
+                    </tr>
+                  </thead>
+                  <tbody id="real-buckets"></tbody>
+                </table>
+              </div>
+              <p id="real-result" class="help" aria-live="polite"></p>
+              <button type="button" id="real-apply" class="button" disabled>Use as today's response time</button>
+            </details>
           </fieldset>
 
           <fieldset>
             <legend>Cost to get there (optional)</legend>
             <div class="pair">
               <div class="field">
-                <label for="oneTimeCost">One-time cost ($)</label>
+                <label for="oneTimeCost">One-time cost</label>
                 <input id="oneTimeCost" type="number" inputmode="decimal" min="0" step="100" placeholder="0" />
               </div>
               <div class="field">
-                <label for="monthlyCost">Added monthly cost ($)</label>
+                <label for="monthlyCost">Added monthly cost</label>
                 <input id="monthlyCost" type="number" inputmode="decimal" min="0" step="100" placeholder="0" />
               </div>
             </div>
@@ -187,9 +269,50 @@
             </dl>
           </div>
 
+          <p class="help" id="blend-note" hidden></p>
+
+          <div id="segments" hidden>
+            <h3>Where the gap comes from</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Group</th>
+                    <th scope="col">Leads</th>
+                    <th scope="col">Response today</th>
+                    <th scope="col">Gap per year</th>
+                  </tr>
+                </thead>
+                <tbody id="segment-rows"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="compare" hidden>
+            <h3>Saved scenario against this one</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Measure</th>
+                    <th scope="col">Saved</th>
+                    <th scope="col">Now</th>
+                    <th scope="col">Change</th>
+                  </tr>
+                </thead>
+                <tbody id="compare-rows"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <p class="print-only" id="print-basis"></p>
+
           <div class="actions">
             <button type="button" id="copy-link" class="button">Copy link to this scenario</button>
             <button type="button" id="copy-summary" class="button">Copy summary</button>
+            <button type="button" id="save-scenario" class="button">Save for comparison</button>
+            <button type="button" id="clear-scenario" class="button" hidden>Clear saved</button>
+            <button type="button" id="print" class="button">Print report</button>
             <span id="copy-status" class="help" role="status"></span>
           </div>
 
@@ -197,7 +320,7 @@
           <div id="chart" class="chart"></div>
 
           <h3>By response time</h3>
-          <table>
+          <table id="scenario-table">
             <thead>
               <tr>
                 <th scope="col">Response time</th>
@@ -222,6 +345,7 @@
       </footer>
     </main>
 
+    <script src="csv.js"></script>
     <script src="calc.js"></script>
     <script src="chart.js"></script>
     <script src="app.js"></script>

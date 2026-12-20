@@ -8,13 +8,13 @@
   var PAD = { top: 26, right: 16, bottom: 34, left: 52 };
   var TICKS = [1, 5, 30, 60, 240, 1440];
 
-  var compact = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    notation: "compact",
-    maximumFractionDigits: 1,
-  });
-  var full = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  var compact;
+  var full;
+  function setCurrency(code) {
+    compact = new Intl.NumberFormat("en-US", { style: "currency", currency: code, notation: "compact", maximumFractionDigits: 1 });
+    full = new Intl.NumberFormat("en-US", { style: "currency", currency: code, maximumFractionDigits: 0 });
+  }
+  setCurrency("USD");
 
   function el(name, attrs, text) {
     var node = document.createElementNS(SVG, name);
@@ -144,5 +144,5 @@
     container.appendChild(svg);
   }
 
-  root.SpeedToLeadChart = { draw: draw };
+  root.SpeedToLeadChart = { draw: draw, setCurrency: setCurrency };
 })(typeof globalThis !== "undefined" ? globalThis : this);
