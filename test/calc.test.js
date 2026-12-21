@@ -14,6 +14,8 @@ const {
   minutesBetween,
   responseTimes,
   groupBreakdown,
+  arrivalSpan,
+  staffingByBlock,
   detectDayFirst,
   arrivalGrid,
   solveTarget,
@@ -770,4 +772,163 @@ test("group names from a file cannot reach object internals and are cut to a san
   );
   assert.equal({}.leads, undefined);
   assert.equal(Object.prototype.leads, undefined);
+});
+
+test("the weeks a file covers come from its earliest and latest creation dates", () => {
+  // Monday 2 March to Sunday 29 March 2026 is exactly four weeks.
+  const span = arrivalSpan(["2026-03-29 23:10", "2026-03-02 09:15", "2026-03-02 09:40", "2026-03-10 14:00", "soon", ""]);
+  assert.equal(span.ok, true);
+  assert.deepEqual(
+    { used: span.used, badDates: span.badDates, firstDate: span.firstDate, lastDate: span.lastDate, days: span.days, weeks: span.weeks },
+    { used: 4, badDates: 2, firstDate: "2026-03-02", lastDate: "2026-03-29", days: 28, weeks: 4 },
+  );
+  assert.deepEqual(span.occurrences, [4, 4, 4, 4, 4, 4, 4]);
+  assert.equal(span.counts[0][9], 2);
+  assert.equal(span.counts[1][14], 1);
+  assert.equal(span.counts[6][23], 1);
+  let total = 0;
+  for (const row of span.counts) for (const cell of row) total += cell;
+  assert.equal(total, 4);
+});
+
+test("a span that is not whole weeks counts how often each weekday falls in it", () => {
+  // Saturday 28 February to Monday 9 March 2026: ten days across a month end.
+  const span = arrivalSpan(["2026-02-28 10:00", "2026-03-09 10:00"]);
+  assert.equal(span.days, 10);
+  near(span.weeks, 10 / 7);
+  assert.deepEqual(span.occurrences, [2, 1, 1, 1, 1, 2, 2]);
+  // Across the leap day of 2028: Monday 28 February to Sunday 5 March is one week.
+  assert.equal(arrivalSpan(["2028-02-28 08:00", "2028-03-05 08:00"]).days, 7);
+  assert.equal(arrivalSpan(["2026-02-23 08:00", "2026-03-01 08:00"]).days, 7);
+  // A day first file is read day first.
+  const dayFirst = arrivalSpan(["02/03/2026 09:00", "25/03/2026 09:00"]);
+  assert.equal(dayFirst.dayFirst, true);
+  assert.equal(dayFirst.days, 24);
+});
+
+test("the span is never guessed", () => {
+  const none = arrivalSpan(["soon", "", "2026-03-02"]);
+  assert.equal(none.ok, false);
+  assert.equal(none.badDates, 3);
+  assert.match(none.message, /cannot be worked out/);
+  assert.equal(none.counts, undefined);
+  assert.equal(arrivalSpan([]).ok, false);
+  const short = arrivalSpan(["2026-03-02 09:00", "2026-03-07 17:00"]);
+  assert.equal(short.ok, false);
+  assert.equal(short.days, 6);
+  assert.match(short.message, /6 days.*at least one full week/);
+  assert.match(arrivalSpan(["2026-03-02 09:00"]).message, /1 day\./);
+});
+
+function emptyCounts() {
+  return Array.from({ length: 7 }, () => new Array(24).fill(0));
+}
+
+test("reps by block match the staffing view for the same leads an hour", () => {
+  const counts = emptyCounts();
+  // Tuesday 8 am to noon: 800 leads an hour, every week for 4 weeks. Spread unevenly inside the block.
+  counts[1][8] = 6400;
+  counts[1][9] = 3200;
+  counts[1][10] = 1600;
+  counts[1][11] = 1600;
+  // Saturday 8 pm to midnight: one lead in four weeks.
+  counts[5][22] = 1;
+  const plan = staffingByBlock({ counts, occurrences: [4, 4, 4, 4, 4, 4, 4], handleMinutes: 3, targetMinutes: 20 / 60, sharePercent: 80 });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.blocks.length, 7);
+  assert.equal(plan.blocks[0].length, 6);
+  const busy = plan.blocks[1][2];
+  assert.deepEqual({ startHour: busy.startHour, endHour: busy.endHour, leads: busy.leads }, { startHour: 8, endHour: 12, leads: 12800 });
+  near(busy.leadsPerHour, 800);
+  near(busy.load, 40);
+  // The same load through the staffing view: 800 leads an hour over 10 staffed hours a week.
+  const whole = staffing({ leadsPerMonth: (800 * 10 * 52) / 12, hoursPerWeek: 10, handleMinutes: 3, targetMinutes: 20 / 60, sharePercent: 80 });
+  assert.equal(busy.reps, whole.reps);
+  near(busy.share, whole.share);
+  near(busy.share, answeredWithin(busy.reps, 40, 20 / 60, 3));
+  assert.ok(answeredWithin(busy.reps - 1, 40, 20 / 60, 3) < 0.8);
+  // One lead in four weeks still needs someone on.
+  const quiet = plan.blocks[5][5];
+  near(quiet.leadsPerHour, 1 / 16);
+  assert.equal(quiet.reps, 1);
+  // A block with no leads needs nobody and has no share to report.
+  assert.deepEqual(plan.blocks[0][0], { startHour: 0, endHour: 4, leads: 0, leadsPerHour: 0, load: 0, reps: 0, share: null });
+  assert.deepEqual(
+    { day: plan.peak.day, dayName: plan.peak.dayName, startHour: plan.peak.startHour, endHour: plan.peak.endHour, reps: plan.peak.reps },
+    { day: 1, dayName: "Tuesday", startHour: 8, endHour: 12, reps: busy.reps },
+  );
+});
+
+test("reps by block match a standard worked example", () => {
+  // 200 leads an hour at 3 minutes each is a load of 10: 14 reps for 80% in 20 seconds.
+  const counts = emptyCounts();
+  for (let hour = 12; hour < 16; hour++) counts[2][hour] = 200 * 3;
+  const plan = staffingByBlock({ counts, occurrences: [3, 3, 3, 3, 3, 3, 3], handleMinutes: 3, targetMinutes: 20 / 60, sharePercent: 80 });
+  assert.equal(plan.blocks[2][3].reps, 14);
+  close(plan.blocks[2][3].share, 0.8884, 0.00005);
+});
+
+test("each weekday is divided by the number of times it falls in the file", () => {
+  const counts = emptyCounts();
+  counts[0][9] = 240; // Mondays
+  counts[3][9] = 240; // Thursdays
+  const plan = staffingByBlock({ counts, occurrences: [2, 1, 1, 1, 1, 1, 1], handleMinutes: 10, targetMinutes: 5, sharePercent: 80 });
+  near(plan.blocks[0][2].leadsPerHour, 30);
+  near(plan.blocks[3][2].leadsPerHour, 60);
+  assert.ok(plan.blocks[3][2].reps > plan.blocks[0][2].reps);
+  assert.equal(plan.peak.dayName, "Thursday");
+});
+
+test("blocks that need the same team: the one with more leads is named", () => {
+  const counts = emptyCounts();
+  counts[4][13] = 3;
+  counts[2][1] = 5;
+  counts[6][20] = 4;
+  const plan = staffingByBlock({ counts, occurrences: [1, 1, 1, 1, 1, 1, 1], handleMinutes: 10, targetMinutes: 30, sharePercent: 80 });
+  assert.equal(plan.blocks[4][3].reps, 1);
+  assert.equal(plan.blocks[2][0].reps, 1);
+  assert.deepEqual([plan.peak.dayName, plan.peak.startHour], ["Wednesday", 0]);
+  assert.equal(staffingByBlock({ counts: emptyCounts(), occurrences: [1, 1, 1, 1, 1, 1, 1], handleMinutes: 10, targetMinutes: 30, sharePercent: 80 }).peak, null);
+});
+
+test("reps by block refuse missing or absurd inputs", () => {
+  const good = { counts: emptyCounts(), occurrences: [4, 4, 4, 4, 4, 4, 4], handleMinutes: 10, targetMinutes: 5, sharePercent: 80 };
+  good.counts[0][9] = 40;
+  assert.equal(staffingByBlock(good).ok, true);
+  const heavy = emptyCounts();
+  heavy[0][9] = 1e9;
+  const holed = emptyCounts();
+  holed[3][7] = NaN;
+  const bad = [
+    [{ handleMinutes: 0 }, /at least 0.1/],
+    [{ handleMinutes: 5000 }, /1440 or less/],
+    [{ handleMinutes: NaN }, /must be a number/],
+    [{ targetMinutes: -1 }, /at least 0/],
+    [{ sharePercent: 100 }, /99.9 or less/],
+    [{ sharePercent: 0 }, /at least 1/],
+    [{ counts: null }, /missing/],
+    [{ counts: [[1]] }, /missing/],
+    [{ counts: holed }, /missing/],
+    [{ occurrences: [4] }, /missing/],
+    [{ occurrences: [0, 4, 4, 4, 4, 4, 4] }, /number of weeks/],
+    [{ counts: heavy }, /over 2000 reps/],
+  ];
+  for (const [change, message] of bad) {
+    const plan = staffingByBlock({ ...good, ...change });
+    assert.equal(plan.ok, false);
+    assert.match(plan.message, message);
+  }
+});
+
+test("the file's dates feed straight into reps by block", () => {
+  const texts = [];
+  // Four weeks, 6 leads every Wednesday at 10 am and at 11 am.
+  for (const day of ["04", "11", "18", "25"]) for (let i = 0; i < 6; i++) texts.push(`2026-03-${day} 10:0${i}`, `2026-03-${day} 11:0${i}`);
+  texts.push("2026-03-02 00:00", "2026-03-29 23:59");
+  const span = arrivalSpan(texts);
+  assert.equal(span.weeks, 4);
+  const plan = staffingByBlock({ counts: span.counts, occurrences: span.occurrences, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 });
+  near(plan.blocks[2][2].leadsPerHour, 3);
+  assert.equal(plan.blocks[2][2].reps, staffing({ leadsPerMonth: (3 * 40 * 52) / 12, hoursPerWeek: 40, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 }).reps);
+  assert.equal(plan.peak.dayName, "Wednesday");
 });

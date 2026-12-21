@@ -139,6 +139,30 @@
   // each rep handles one lead at a time.
   var WEEKS_PER_MONTH = 52 / 12;
   var MAX_LOAD = 2000;
+
+  // The smallest team that answers the `goal` share (0 to 1) of leads within
+  // the target, for a given load. Erlang B is carried from one team size to
+  // the next, so the search is one pass. `met` is false when no team size
+  // tried reaches the goal.
+  function smallestTeam(load, targetMinutes, handleMinutes, goal) {
+    function shareAt(reps, blocked) {
+      if (load >= reps) return 0;
+      var waits = blocked / (1 - (load / reps) * (1 - blocked));
+      return 1 - waits * Math.exp((-(reps - load) * targetMinutes) / handleMinutes);
+    }
+    var blocked = 1;
+    var reps = 0;
+    var share = 0;
+    var before = 0;
+    while (share < goal && reps < 2 * MAX_LOAD + 100) {
+      reps += 1;
+      before = share;
+      blocked = (load * blocked) / (reps + load * blocked);
+      share = shareAt(reps, blocked);
+    }
+    return { met: share >= goal, reps: reps, share: share, before: before, blocked: blocked };
+  }
+
   function staffing(input) {
     var problems = [];
     function check(key, label, min, max) {
@@ -164,24 +188,12 @@
         message: "That is over " + MAX_LOAD + " reps' worth of work at the same time. This view stops there. Check the numbers.",
       };
 
-    var goal = input.sharePercent / 100;
-    function shareAt(reps, blocked) {
-      if (load >= reps) return 0;
-      var waits = blocked / (1 - (load / reps) * (1 - blocked));
-      return 1 - waits * Math.exp((-(reps - load) * input.targetMinutes) / input.handleMinutes);
-    }
-    // Erlang B is carried from one team size to the next, so the search is one pass.
-    var blocked = 1;
-    var reps = 0;
-    var share = 0;
-    var before = 0;
-    while (share < goal && reps < 2 * MAX_LOAD + 100) {
-      reps += 1;
-      before = share;
-      blocked = (load * blocked) / (reps + load * blocked);
-      share = shareAt(reps, blocked);
-    }
-    if (share < goal) return { ok: false, problems: [], message: "No team size under " + reps + " reaches that. Check the numbers." };
+    var team = smallestTeam(load, input.targetMinutes, input.handleMinutes, input.sharePercent / 100);
+    var reps = team.reps;
+    var share = team.share;
+    var before = team.before;
+    var blocked = team.blocked;
+    if (!team.met) return { ok: false, problems: [], message: "No team size under " + reps + " reaches that. Check the numbers." };
     var waits = blocked / (1 - (load / reps) * (1 - blocked));
     return {
       ok: true,
@@ -609,6 +621,125 @@
     };
   }
 
+  // Counts leads by the day and hour they were created, and works out how
+  // much calendar the file covers from the earliest and latest dates in it.
+  // Every lead with a readable date counts, answered or not. `occurrences`
+  // is how many times each weekday falls between those two dates, so a count
+  // can be turned into leads per week. The span is not guessed: with no
+  // readable date, or less than a full week, the result is not ok.
+  function arrivalSpan(texts, dayFirst) {
+    if (typeof dayFirst !== "boolean") dayFirst = detectDayFirst(texts);
+    var counts = DAYS.map(function () {
+      var row = [];
+      for (var hour = 0; hour < 24; hour++) row.push(0);
+      return row;
+    });
+    var used = 0;
+    var badDates = 0;
+    var first = null;
+    var last = null;
+    for (var i = 0; i < texts.length; i++) {
+      var when = parseStamp(texts[i], dayFirst);
+      if (!when) {
+        badDates += 1;
+        continue;
+      }
+      used += 1;
+      counts[when.day][when.hour] += 1;
+      if (!first || when.dayNumber < first.dayNumber) first = when;
+      if (!last || when.dayNumber > last.dayNumber) last = when;
+    }
+    if (used === 0)
+      return {
+        ok: false,
+        used: 0,
+        badDates: badDates,
+        message: "No creation dates could be read, so the number of weeks the file covers cannot be worked out.",
+      };
+    var days = last.dayNumber - first.dayNumber + 1;
+    if (days < 7)
+      return {
+        ok: false,
+        used: used,
+        badDates: badDates,
+        days: days,
+        message:
+          "The creation dates cover " + days + (days === 1 ? " day" : " days") +
+          ". A file needs at least one full week before leads per week can be worked out.",
+      };
+    var occurrences = DAYS.map(function () {
+      return Math.floor(days / 7);
+    });
+    for (var extra = 0; extra < days % 7; extra++) occurrences[(first.day + extra) % 7] += 1;
+    return {
+      ok: true,
+      used: used,
+      badDates: badDates,
+      dayFirst: dayFirst,
+      counts: counts,
+      firstDate: first.date,
+      lastDate: last.date,
+      days: days,
+      weeks: days / 7,
+      occurrences: occurrences,
+    };
+  }
+
+  // Reps needed in each four hour block of each day of the week. `counts` is
+  // the grid of leads by day and hour and `occurrences` is how many times
+  // each weekday falls in the file, both from arrivalSpan(). Each block's
+  // average leads per hour goes through the same Erlang C search as
+  // staffing(). A block with no leads needs no reps.
+  function staffingByBlock(input) {
+    var problems = [];
+    function check(key, label, min, max) {
+      var value = input[key];
+      if (!isNumber(value)) problems.push(label + " must be a number.");
+      else if (value < min) problems.push(label + " must be at least " + min + ".");
+      else if (value > max) problems.push(label + " must be " + max + " or less.");
+    }
+    check("handleMinutes", "Minutes to handle one lead", 0.1, 1440);
+    check("targetMinutes", "Target response time", 0, MAX_MINUTES);
+    check("sharePercent", "The share answered in time", 1, 99.9);
+    if (problems.length > 0) return { ok: false, message: problems[0] };
+    var counts = input.counts;
+    var occurrences = input.occurrences;
+    if (!counts || counts.length !== 7 || !occurrences || occurrences.length !== 7)
+      return { ok: false, message: "The leads by day and hour are missing." };
+    var blocks = [];
+    var peak = null;
+    for (var day = 0; day < 7; day++) {
+      var row = [];
+      for (var start = 0; start < 24; start += BLOCK_HOURS) {
+        var leads = 0;
+        for (var hour = start; hour < start + BLOCK_HOURS; hour++) {
+          var value = counts[day] ? counts[day][hour] : NaN;
+          if (!isNumber(value) || value < 0) return { ok: false, message: "The leads by day and hour are missing." };
+          leads += value;
+        }
+        var times = occurrences[day];
+        if (leads > 0 && !(isNumber(times) && times >= 1)) return { ok: false, message: "The number of weeks in the file is missing." };
+        var leadsPerHour = leads === 0 ? 0 : leads / times / BLOCK_HOURS;
+        var load = (leadsPerHour / 60) * input.handleMinutes;
+        if (load > MAX_LOAD)
+          return { ok: false, message: "One block has over " + MAX_LOAD + " reps' worth of work at the same time. This view stops there." };
+        var block = { startHour: start, endHour: start + BLOCK_HOURS, leads: leads, leadsPerHour: leadsPerHour, load: load, reps: 0, share: null };
+        if (load > 0) {
+          var team = smallestTeam(load, input.targetMinutes, input.handleMinutes, input.sharePercent / 100);
+          if (!team.met) return { ok: false, message: "No team size under " + team.reps + " reaches that. Check the numbers." };
+          block.reps = team.reps;
+          block.share = team.share;
+        }
+        row.push(block);
+        // The busiest block. Between blocks that need the same team, the one with more leads.
+        if (block.reps > 0 && (!peak || block.reps > peak.reps || (block.reps === peak.reps && block.leadsPerHour > peak.leadsPerHour)))
+          peak = { day: day, dayName: DAYS[day], startHour: block.startHour, endHour: block.endHour, reps: block.reps, leadsPerHour: leadsPerHour, share: block.share };
+      }
+      blocks.push(row);
+    }
+    return { ok: true, days: DAYS.slice(), blockHours: BLOCK_HOURS, blocks: blocks, peak: peak };
+  }
+
   // Splits leads by the value in one column, such as the rep or the source.
   // Each record is { group, minutes, never }. `never` marks a lead that was
   // never answered. A record with no usable response time that is not marked
@@ -709,6 +840,8 @@
     minutesBetween: minutesBetween,
     responseTimes: responseTimes,
     groupBreakdown: groupBreakdown,
+    arrivalSpan: arrivalSpan,
+    staffingByBlock: staffingByBlock,
     detectDayFirst: detectDayFirst,
     arrivalGrid: arrivalGrid,
     payback: payback,

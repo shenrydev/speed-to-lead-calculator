@@ -473,6 +473,103 @@
   function renderExtras() {
     renderFinder();
     renderStaffing();
+    renderStaffHours();
+  }
+
+  // Staffing by hour: reps needed in each four hour block of each day, from
+  // the creation dates in the loaded file. `realSpan` is set when a file is
+  // read, so typing in the form does not read the file again.
+  var realSpan = null;
+  function renderStaffHours() {
+    var note = byId("staff-hours-note");
+    var peakLine = byId("staff-hours-peak");
+    byId("staff-hours-wrap").hidden = true;
+    peakLine.hidden = true;
+    if (!realSpan) {
+      note.textContent =
+        "To see the reps needed in each four hour block of each day, load a CSV under \"Use real response times from a CSV\" " +
+        "and pick the column with the date and time each lead was created.";
+      return;
+    }
+    if (!realSpan.ok) {
+      note.textContent = realSpan.message + " Nothing is shown, because the number of weeks would be a guess.";
+      return;
+    }
+    if (!lastResult) {
+      note.textContent = "Fix the inputs above first.";
+      return;
+    }
+    var handle = numberFrom("handleMinutes");
+    var plan = window.SpeedToLead.staffingByBlock({
+      counts: realSpan.counts,
+      occurrences: realSpan.occurrences,
+      handleMinutes: handle,
+      targetMinutes: lastInput.targetMinutes,
+      sharePercent: numberFrom("staffShare"),
+    });
+    if (!plan.ok) {
+      note.textContent = plan.message;
+      return;
+    }
+    function people(reps) {
+      return count.format(reps) + (reps === 1 ? " rep" : " reps");
+    }
+    function rate(leadsPerHour) {
+      return (leadsPerHour < 0.095 ? Math.round(leadsPerHour * 100) / 100 : Math.round(leadsPerHour * 10) / 10).toString();
+    }
+    var head = byId("staff-hours-head");
+    head.textContent = "";
+    var top = make("tr");
+    var corner = make("th", "", "Day");
+    corner.scope = "col";
+    top.appendChild(corner);
+    plan.blocks[0].forEach(function (block) {
+      var cell = make("th", "", hourName(block.startHour) + " to " + hourName(block.endHour));
+      cell.scope = "col";
+      top.appendChild(cell);
+    });
+    head.appendChild(top);
+    var body = byId("staff-hours-rows");
+    body.textContent = "";
+    plan.blocks.forEach(function (blocks, day) {
+      var row = make("tr");
+      var label = make("th", "", plan.days[day]);
+      label.scope = "row";
+      row.appendChild(label);
+      blocks.forEach(function (block) {
+        var cell = make("td", block.reps > 0 ? "heat-" + Math.round((block.reps / plan.peak.reps) * 5) : "heat-none");
+        var full =
+          plan.days[day] + ", " + hourName(block.startHour) + " to " + hourName(block.endHour) + ": " +
+          (block.reps > 0
+            ? people(block.reps) + " for about " + rate(block.leadsPerHour) + " leads an hour, " + leadWord(block.leads) + " in the file"
+            : "no leads, so no reps");
+        var seen = make("span", "", count.format(block.reps));
+        seen.setAttribute("aria-hidden", "true");
+        cell.appendChild(seen);
+        cell.appendChild(make("span", "sr-only", full));
+        cell.title = full;
+        row.appendChild(cell);
+      });
+      body.appendChild(row);
+    });
+    var peak = plan.peak;
+    peakLine.textContent = peak
+      ? "The block that needs the most reps is " + peak.dayName + ", " + hourName(peak.startHour) + " to " + hourName(peak.endHour) +
+        ": " + people(peak.reps) + " on at once for about " + rate(peak.leadsPerHour) + " leads an hour."
+      : "No block has any leads, so no reps are needed.";
+    peakLine.hidden = false;
+    byId("staff-hours-wrap").hidden = false;
+    var weeks = (Math.round(realSpan.weeks * 10) / 10).toString();
+    note.textContent =
+      "The creation dates in the file run from " + realSpan.firstDate + " to " + realSpan.lastDate + ". That is " +
+      count.format(realSpan.days) + " days, taken as " + weeks + (weeks === "1" ? " week" : " weeks") + ". " +
+      leadWord(realSpan.used, true) + " counted, answered or not." +
+      (realSpan.badDates > 0 ? " " + leadWord(realSpan.badDates, true) + " left off because the creation date could not be read." : "") +
+      " Each block's leads are divided by the number of times that weekday falls in those dates, then by its four hours, to get " +
+      "leads an hour. Each cell is the fewest reps that answer " + percent(numberFrom("staffShare")) + " of that block's leads within " +
+      duration(lastInput.targetMinutes) + " at " + handle + " min per lead. A block with no leads shows 0. When blocks tie, the one " +
+      "with the most leads is named. This table uses the leads in the file, not \"Leads per month\". A few weeks of data " +
+      "gives a rough average, so read it as a guide. Stronger shading means more reps and only repeats the number.";
   }
 
   // Staffing view: reps needed on at once to answer leads within the target.
@@ -850,12 +947,24 @@
     var stamps = byId("real-mode").value === "stamps";
     byId("real-column-fields").hidden = stamps;
     byId("real-stamp-fields").hidden = !stamps;
+    realSpan = null;
     if (!realFile) {
       renderHeat([], -1);
       renderGroups(null);
+      renderStaffHours();
       return;
     }
     var read = stamps ? readStamps() : readColumn();
+    // The creation date column also feeds the staffing by hour table.
+    var arrived = Number(byId(stamps ? "real-created" : "real-when").value);
+    if (arrived >= 0 && arrived < realFile.headers.length)
+      realSpan = window.SpeedToLead.arrivalSpan(
+        realFile.rows.map(function (row) {
+          return cellText(row, arrived);
+        }),
+        stamps && typeof read.dayFirst === "boolean" ? read.dayFirst : undefined,
+      );
+    renderStaffHours();
     var body = byId("real-buckets");
     body.textContent = "";
     if (read.message) {

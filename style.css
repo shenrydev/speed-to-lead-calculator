@@ -703,3 +703,32 @@ details + details,
 .panel .stats {
   margin: 1rem 0;
 }
+
+/* Reps needed by day and four hour block. Every cell shows its number. The shading only repeats it. */
+#staff-hours {
+  margin: 1.5rem 0 1rem;
+}
+
+.blocks {
+  min-width: 26rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.blocks th,
+.blocks td {
+  position: relative;
+  border: 1px solid var(--bg);
+  text-align: center;
+}
+
+.blocks th:first-child {
+  text-align: left;
+}
+
+.blocks td {
+  font-weight: 600;
+}
+
+.panel #staff-hours-note {
+  margin-top: 0.75rem;
+}

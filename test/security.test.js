@@ -146,7 +146,7 @@ function openPage() {
     },
   };
   // Form fields start with the values index.html gives them.
-  for (const [, id, value] of html.matchAll(/<input id="([^"]+)"[^>]*\svalue="([^"]*)"/g)) document.getElementById(id).value = value;
+  for (const [, id, value] of html.matchAll(/<input\s+id="([^"]+)"[^>]*\svalue="([^"]*)"/g)) document.getElementById(id).value = value;
   for (const [, id, options] of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
     const first = options.match(/<option value="([^"]*)"/);
     if (first) document.getElementById(id).value = first[1];
@@ -314,6 +314,84 @@ test("a 200,000 row file split by a column with many values stays responsive and
   assert.ok(idMs < 5000, `splitting by lead id took ${idMs} ms`);
 });
 
+test("the staffing by hour table is built from numbers the page worked out", () => {
+  const page = openPage();
+  // Before a file is loaded it shows nothing and says what it needs.
+  assert.equal(page.get("staff-hours-wrap").hidden, true);
+  assert.match(page.get("staff-hours-note").textContent, /load a CSV/);
+  page.get("real-sample").fire("click");
+  assert.equal(page.get("staff-hours-wrap").hidden, false);
+  assert.match(page.get("staff-hours-note").textContent, /from 2026-03-02 to 2026-03-29\. That is 28 days, taken as 4 weeks\./);
+  assert.match(page.get("staff-hours-peak").textContent, /^The block that needs the most reps is \w+day, \d+ [ap]m to \d+ [ap]m: \d+ reps? on at once/);
+  const rows = page.get("staff-hours-rows").children;
+  assert.equal(rows.length, 7);
+  for (const row of rows) {
+    assert.equal(row.children.length, 7);
+    assert.equal(row.children[0].tagName, "th");
+    // Every cell shows its number as text, so the shading is never the only signal.
+    for (const cell of row.children.slice(1)) assert.match(cell.children[0].text, /^\d+$/);
+  }
+  assert.equal(page.get("staff-hours-head").children[0].children.length, 7);
+  // The same in two timestamp mode, from the creation column.
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("staff-hours-wrap").hidden, false);
+  // With no date column there is no span, so nothing is shown.
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  assert.equal(page.get("staff-hours-wrap").hidden, true);
+  assert.equal(page.get("staff-hours-peak").hidden, true);
+  // A column that holds no dates: the span cannot be worked out, and the page says so.
+  page.pick("real-when", 4);
+  assert.equal(page.get("staff-hours-wrap").hidden, true);
+  assert.match(page.get("staff-hours-note").textContent, /cannot be worked out\. Nothing is shown/);
+  assertOnlyPlainText(page);
+});
+
+test("hostile dates and absurd staffing inputs never reach the staffing by hour table", () => {
+  const page = openPage();
+  const rows = [["created_at" + hostile[0], "first_response_at"]];
+  for (let day = 2; day <= 20; day++) rows.push([`2026-03-${String(day).padStart(2, "0")} 10:00`, `2026-03-${String(day).padStart(2, "0")} 10:30`]);
+  hostile.forEach((text) => rows.push([text + "MARK", text]));
+  rows.push(["2026-03-02 10:00<b>MARK", ""]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("staff-hours-wrap").hidden, false);
+  assert.match(page.get("staff-hours-note").textContent, /19 leads were counted/);
+  assert.match(page.get("staff-hours-note").textContent, new RegExp(hostile.length + 1 + " leads were left off"));
+  assertOnlyPlainText(page, "MARK");
+  assert.ok(!page.get("staff-hours").textContent.includes("MARK"));
+  assert.ok(!page.get("staff-hours-rows").textContent.includes("<"));
+  // Staffing inputs beyond their caps give a message and no table.
+  for (const [id, value] of [["handleMinutes", "1e9"], ["handleMinutes", "-5"], ["staffShare", "100"], ["staffShare", "abc"]]) {
+    const keep = page.get(id).value;
+    page.get(id).value = value;
+    page.get("extras").fire("input");
+    assert.equal(page.get("staff-hours-wrap").hidden, true, `${id} of ${value} should show no table`);
+    assert.match(page.get("staff-hours-note").textContent, /must be/);
+    page.get(id).value = keep;
+  }
+  page.get("extras").fire("input");
+  assert.equal(page.get("staff-hours-wrap").hidden, false);
+});
+
+test("a 200,000 row file fills the staffing by hour table quickly, and typing does not read it again", () => {
+  const page = openPage();
+  page.load(bigFile());
+  const start = Date.now();
+  page.pick("real-mode", "stamps");
+  const pickMs = Date.now() - start;
+  assert.match(page.get("staff-hours-note").textContent, /200,000 leads were counted/);
+  assert.equal(page.get("staff-hours-rows").children.length, 7);
+  const again = Date.now();
+  for (let i = 0; i < 20; i++) {
+    page.get("handleMinutes").value = String(5 + i);
+    page.get("extras").fire("input");
+  }
+  const typeMs = Date.now() - again;
+  assert.ok(pickMs < 5000, `reading the dates took ${pickMs} ms`);
+  assert.ok(typeMs < 1000, `20 changes to a staffing input took ${typeMs} ms`);
+});
+
 test("the two timestamp settings only accept the choices on the page", () => {
   const page = openPage();
   page.get("real-sample").fire("click");
@@ -347,7 +425,9 @@ test("a timestamp cell longer than a date is never read", () => {
 });
 
 // A 200,000 row file, the most the page reads.
+let bigText = "";
 function bigFile() {
+  if (bigText) return bigText;
   const lines = ["lead_id,created_at,first_response_at,owner,source,response_minutes"];
   const two = (value) => String(value).padStart(2, "0");
   for (let i = 0; i < 200000; i++) {
@@ -357,7 +437,8 @@ function bigFile() {
     const answered = `2026-03-${two(day + Math.floor((hour * 60 + wait) / 1440))} ${two(Math.floor((hour * 60 + wait) / 60) % 24)}:${two(wait % 60)}`;
     lines.push(`L${i},2026-03-${two(day)} ${two(hour)}:00,${i % 50 === 0 ? "" : answered},Rep ${i % 300},Source ${i % 7},${wait}`);
   }
-  return lines.join("\n");
+  bigText = lines.join("\n");
+  return bigText;
 }
 
 test("a 200,000 row file with two timestamps stays responsive", () => {
