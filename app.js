@@ -175,7 +175,8 @@
   // to a server. The link is only built when someone asks for it. The address
   // bar is never updated while typing, so the numbers stay out of browser history.
   // A breakdown and a saved scenario are not part of the link.
-  var shared = fields.concat(["oneTimeCost", "monthlyCost"]);
+  var shared = fields.concat(["oneTimeCost", "monthlyCost", "goal"]);
+  var PERIODS = ["month", "year"];
 
   function scenarioLink() {
     var params = new URLSearchParams();
@@ -192,6 +193,7 @@
       if (raw !== "" && isFinite(value) && value >= 0) params.set(id, String(value));
     });
     if (byId("currency").value !== "USD") params.set("currency", byId("currency").value);
+    if (params.has("goal") && byId("goalPeriod").value !== "month") params.set("goalPeriod", byId("goalPeriod").value);
     return location.href.split("#")[0] + "#" + params.toString();
   }
 
@@ -209,6 +211,9 @@
     // The currency is only ever one of the codes this page already knows.
     var code = params.get("currency");
     if (code !== null && CURRENCIES.indexOf(code) !== -1) byId("currency").value = code;
+    // The same goes for the goal's period. A link with a goal and no period means per month.
+    var period = params.get("goalPeriod");
+    if (params.get("goal") !== null) byId("goalPeriod").value = PERIODS.indexOf(period) !== -1 ? period : "month";
     try {
       history.replaceState(null, "", location.href.split("#")[0]);
     } catch (error) {
@@ -268,6 +273,7 @@
       lines.push("Net gain per month after costs: " + signedMoney(costs.netMonthly));
       lines.push("First-year net: " + signedMoney(costs.firstYearNet));
     }
+    if (lastFinder) lines.push(lastFinder);
     if (lastSegments) {
       lines.push("");
       lines.push("Where the gap comes from, per year:");
@@ -310,8 +316,56 @@
   var lastResult = null;
   var lastCosts = null;
 
+  // Target finder: the response time that reaches a revenue goal.
+  var lastFinder = "";
+  var foundMinutes = null;
+  function renderFinder() {
+    lastFinder = "";
+    foundMinutes = null;
+    var year = byId("goalPeriod").value === "year";
+    var each = year ? " a year" : " a month";
+    var times = year ? 12 : 1;
+    var goal = numberFrom("goal");
+    var found = lastResult
+      ? window.SpeedToLead.solveTarget(lastInput, goal / times)
+      : { ok: false, message: "Fix the inputs above first." };
+    var time = "";
+    var note;
+    if (!found.ok) note = found.message;
+    else if (!found.reachable) {
+      time = "Not reachable";
+      note =
+        found.maxGain > 0
+          ? "Answering every lead in 1 minute, the fastest this model goes, adds " + money.format(found.maxGain * times) + each +
+            ". That is " + money.format(found.shortBy * times) + each + " short of the goal. Speed alone will not get there."
+          : "At these inputs a faster response adds no revenue in this model, so speed alone cannot reach the goal.";
+      lastFinder = "Revenue goal of " + money.format(goal) + each + ": not reachable by response time alone in this model";
+    } else {
+      // Rounded down to what the page shows (a tenth of a minute, an hour, or
+      // a day), so the time shown still reaches the goal.
+      var step = found.minutes < 60 ? 0.1 : found.minutes < 1440 ? 6 : 144;
+      foundMinutes = Math.max(1, Math.round(Math.floor(found.minutes / step + 1e-9) * step * 10) / 10);
+      time = duration(foundMinutes);
+      var target = lastInput.targetMinutes;
+      note =
+        "Answering in " + time + " lifts conversion from " + percent(lastResult.current.conversionRate) + " to " +
+        percent(found.conversionRate) + " and adds " + money.format(goal) + each + ". " +
+        (target < foundMinutes
+          ? "Your target of " + duration(target) + " is faster than this, so it more than covers the goal."
+          : target > foundMinutes
+            ? "Your target of " + duration(target) + " is slower than this, so it falls short of the goal."
+            : "That is your target.");
+      lastFinder = "Revenue goal of " + money.format(goal) + each + ": needs a response time of " + time;
+    }
+    byId("finder-time").textContent = time;
+    byId("finder-time").hidden = time === "";
+    byId("finder-note").textContent = note;
+    byId("finder-apply").disabled = foundMinutes === null;
+  }
+
   function setStale(stale) {
     byId("results").classList.toggle("stale", stale);
+    byId("finder").classList.toggle("stale", stale);
     ["copy-link", "copy-summary", "save-scenario", "print"].forEach(function (id) {
       byId(id).disabled = stale;
     });
@@ -363,7 +417,10 @@
     // While an input is invalid, everything on the results side is out of date.
     var stale = !result.ok || breakdownError !== "";
     setStale(stale);
-    if (stale) return;
+    if (stale) {
+      renderExtras();
+      return;
+    }
 
     var slower = result.monthlyGap < 0;
     byId("gap-label").textContent = slower
@@ -388,6 +445,7 @@
     lastInput = input;
     lastResult = result;
     drawChart();
+    renderExtras();
     lastCosts = renderPayback(result.monthlyGap);
     lastSummary = buildSummary(input, result, lastCosts);
     byId("print-basis").textContent = lastSummary.split("\n").filter(function (line) {
@@ -400,6 +458,12 @@
     result.scenarios.forEach(function (scenario) {
       addRow(body, [duration(scenario.minutes), percent(scenario.conversionRate), money.format(scenario.revenue)]);
     });
+  }
+
+  // The panels under the calculator. They read the last good result, so they
+  // run after it is set, and again with nothing when an input is invalid.
+  function renderExtras() {
+    renderFinder();
   }
 
   function addRow(body, cells) {
@@ -760,6 +824,12 @@
   });
 
   byId("inputs").addEventListener("input", render);
+  byId("extras").addEventListener("input", render);
+  byId("finder-apply").addEventListener("click", function () {
+    if (foundMinutes === null) return;
+    byId("targetMinutes").value = String(foundMinutes);
+    render();
+  });
   byId("inputs").addEventListener("submit", function (event) {
     event.preventDefault();
   });

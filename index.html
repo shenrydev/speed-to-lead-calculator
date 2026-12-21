@@ -365,6 +365,35 @@
         </section>
       </div>
 
+      <div class="layout" id="extras">
+        <section id="finder" class="panel" aria-labelledby="finder-title">
+          <h2 id="finder-title">Target finder</h2>
+          <p class="help">
+            Set a revenue goal. This works out the response time that reaches it, using the funnel
+            numbers and the assumption above.
+          </p>
+          <div class="pair no-print">
+            <div class="field">
+              <label for="goal">Extra revenue goal</label>
+              <input id="goal" type="number" inputmode="decimal" min="0" step="1000" value="20000" />
+            </div>
+            <div class="field">
+              <label for="goalPeriod">The goal is per</label>
+              <select id="goalPeriod">
+                <option value="month">Month</option>
+                <option value="year">Year</option>
+              </select>
+            </div>
+          </div>
+          <div aria-live="polite">
+            <p class="headline-label" id="finder-label">Response time needed</p>
+            <p class="headline headline-small" id="finder-time"></p>
+            <p class="help" id="finder-note"></p>
+          </div>
+          <button type="button" id="finder-apply" class="button no-print" disabled>Use as target</button>
+        </section>
+      </div>
+
       <footer>
         <p>
           Want this wired into your CRM with real response-time data?

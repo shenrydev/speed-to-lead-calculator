@@ -90,6 +90,30 @@
     return { ok: true, decay: decay };
   }
 
+  // Runs the model backwards: the response time that adds `monthlyGoal` of
+  // revenue a month on top of today's. One minute is the fastest the model
+  // goes, so a goal above the gain at one minute cannot be reached.
+  function solveTarget(input, monthlyGoal) {
+    if (validate(input).length > 0) return { ok: false, message: "Fix the inputs above first." };
+    if (!isNumber(monthlyGoal) || monthlyGoal <= 0) return { ok: false, message: "Enter a revenue goal above zero." };
+    if (monthlyGoal > 1e15) return { ok: false, message: "That goal is too large." };
+    var today = revenueAt(input.currentMinutes, input).revenue;
+    var maxGain = revenueAt(MIN_MINUTES, input).revenue - today;
+    if (monthlyGoal > maxGain)
+      return { ok: true, reachable: false, maxGain: Math.max(maxGain, 0), shortBy: monthlyGoal - Math.max(maxGain, 0) };
+    // Reaching here means today's revenue and the decay are both above zero.
+    var doublings = Math.log((today + monthlyGoal) / today) / Math.log(1 - input.decay / 100);
+    var minutes = Math.min(Math.max(input.currentMinutes * Math.pow(2, doublings), MIN_MINUTES), input.currentMinutes);
+    return {
+      ok: true,
+      reachable: true,
+      minutes: minutes,
+      conversionRate: conversionAt(minutes, input),
+      revenue: today + monthlyGoal,
+      maxGain: maxGain,
+    };
+  }
+
   // What the faster response time costs, set against what it earns.
   // Payback is the months of net gain needed to cover the one-time cost.
   function payback(monthlyGap, oneTimeCost, monthlyCost) {
@@ -388,6 +412,7 @@
     detectDayFirst: detectDayFirst,
     arrivalGrid: arrivalGrid,
     payback: payback,
+    solveTarget: solveTarget,
     revenueAt: revenueAt,
     calculate: calculate,
     validate: validate,

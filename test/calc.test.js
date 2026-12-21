@@ -12,6 +12,7 @@ const {
   parseWhen,
   detectDayFirst,
   arrivalGrid,
+  solveTarget,
 } = require("../calc.js");
 
 const base = {
@@ -318,4 +319,66 @@ test("a day first file is placed on the right days", () => {
   assert.equal(grid.dayFirst, true);
   assert.equal(grid.cells[0][9].count, 1); // 2 March 2026, a Monday
   assert.equal(grid.cells[2][9].count, 1); // 25 March 2026, a Wednesday
+});
+
+test("the target finder gives a response time that reaches the goal when fed back in", () => {
+  for (const goal of [1, 2500, 20000, 61000]) {
+    const found = solveTarget(base, goal);
+    assert.equal(found.ok, true);
+    assert.equal(found.reachable, true);
+    assert.ok(found.minutes >= 1 && found.minutes < base.currentMinutes);
+    const forward = calculate({ ...base, targetMinutes: found.minutes });
+    near(forward.monthlyGap, goal);
+    near(forward.target.conversionRate, found.conversionRate);
+    near(forward.target.revenue, found.revenue);
+  }
+});
+
+test("the target finder matches a case worked by hand", () => {
+  // One halving lifts revenue by a ninth at a 10% loss per doubling.
+  const found = solveTarget(base, 100000 / 9);
+  near(found.minutes, 120);
+});
+
+test("a goal above the gain at one minute cannot be reached", () => {
+  const best = calculate({ ...base, targetMinutes: 1 }).monthlyGap;
+  const edge = solveTarget(base, best);
+  assert.equal(edge.reachable, true);
+  near(edge.minutes, 1);
+
+  const over = solveTarget(base, best + 500);
+  assert.equal(over.ok, true);
+  assert.equal(over.reachable, false);
+  near(over.maxGain, best);
+  near(over.shortBy, 500);
+});
+
+test("the target finder says so when speed cannot add revenue", () => {
+  assert.equal(solveTarget({ ...base, decay: 0 }, 100).reachable, false);
+  assert.equal(solveTarget({ ...base, leadsPerMonth: 0 }, 100).reachable, false);
+  assert.equal(solveTarget({ ...base, conversionRate: 0 }, 100).reachable, false);
+  const fastAlready = solveTarget({ ...base, currentMinutes: 1 }, 100);
+  assert.equal(fastAlready.reachable, false);
+  assert.equal(fastAlready.maxGain, 0);
+  assert.equal(fastAlready.shortBy, 100);
+});
+
+test("the target finder respects the cap of 100% conversion", () => {
+  // At one minute this input would convert above 100%, so the model caps it.
+  const steep = { ...base, conversionRate: 60, decay: 30 };
+  const best = calculate({ ...steep, targetMinutes: 1 }).monthlyGap;
+  near(best, 1000 * 0.4 * 0.2 * 5000);
+  assert.equal(solveTarget(steep, best + 1).reachable, false);
+  const found = solveTarget(steep, best - 1000);
+  assert.equal(found.reachable, true);
+  near(calculate({ ...steep, targetMinutes: found.minutes }).monthlyGap, best - 1000);
+});
+
+test("the target finder refuses a missing, zero, or absurd goal and bad inputs", () => {
+  assert.equal(solveTarget(base, NaN).ok, false);
+  assert.equal(solveTarget(base, 0).ok, false);
+  assert.equal(solveTarget(base, -5).ok, false);
+  assert.equal(solveTarget(base, 1e16).ok, false);
+  assert.equal(solveTarget({ ...base, decay: 95 }, 100).ok, false);
+  assert.equal(solveTarget({ ...base, currentMinutes: NaN }, 100).ok, false);
 });
