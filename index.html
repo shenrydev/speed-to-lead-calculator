@@ -203,6 +203,14 @@
                   <p class="help" id="real-hours-help" aria-live="polite"></p>
                 </div>
                 <div class="field">
+                  <label for="real-group">Group by column (optional)</label>
+                  <select id="real-group" aria-describedby="real-group-help"></select>
+                  <p class="help" id="real-group-help">
+                    Pick the column that holds the rep or the lead source to see each one's
+                    response times side by side.
+                  </p>
+                </div>
+                <div class="field">
                   <label for="real-show">Show in each cell of the day by hour grid</label>
                   <select id="real-show">
                     <option value="median">Median response time</option>
@@ -226,6 +234,24 @@
               </div>
               <p id="real-result" class="help" aria-live="polite"></p>
               <button type="button" id="real-apply" class="button" disabled>Use as today's response time</button>
+              <div id="real-groups" hidden>
+                <h3 id="real-groups-title">Response time by group</h3>
+                <div class="table-wrap" tabindex="0" role="region" aria-labelledby="real-groups-title">
+                  <table id="real-groups-table" class="groups" aria-labelledby="real-groups-title" aria-describedby="real-groups-note">
+                    <thead>
+                      <tr>
+                        <th scope="col" id="real-groups-column">Value</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Median</th>
+                        <th scope="col">Within target</th>
+                        <th scope="col">Never answered</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-groups-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-groups-note" aria-live="polite"></p>
+              </div>
               <div id="real-heat" hidden>
                 <h3 id="real-heat-title">Median response time by day and hour</h3>
                 <p id="real-heat-slowest" class="heat-slowest" aria-live="polite"></p>

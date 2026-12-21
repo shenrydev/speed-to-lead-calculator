@@ -672,6 +672,20 @@ details + details,
   border-radius: 3px;
 }
 
+/* Breakdown by rep or source. On a narrow screen it scrolls sideways inside its box. */
+#real-groups {
+  margin-top: 1.5rem;
+}
+
+.groups {
+  min-width: 24rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.groups th:first-child {
+  overflow-wrap: anywhere;
+}
+
 /* The panels under the calculator: each has its own inputs and its own answer. */
 #extras {
   margin-top: 1.5rem;

@@ -254,6 +254,66 @@ test("hostile text in timestamp cells and column names is only ever shown as tex
   assert.equal({}.polluted, undefined);
 });
 
+test("hostile values in the group by column are shown as plain text in table cells", () => {
+  const page = openPage();
+  const rows = [["owner" + hostile[0], "created_at", "first_response_at", "response_minutes"]];
+  hostile.forEach((text, index) => {
+    rows.push([text + "MARK", "2026-03-02 09:00", "2026-03-02 09:3" + index, String(30 + index)]);
+    rows.push([text.toUpperCase() + "mark ", "2026-03-02 09:00", "", ""]);
+  });
+  rows.push(["y".repeat(50000) + "MARK", "2026-03-02 10:00", "2026-03-02 10:20", "20"]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  for (const mode of ["column", "stamps"]) {
+    page.pick("real-mode", mode);
+    page.pick("real-group", 0);
+    assert.equal(page.get("real-groups").hidden, false);
+    assertOnlyPlainText(page, "MARK");
+    const cells = page.get("real-groups-rows").children.map((row) => row.children[0]);
+    assert.equal(cells.length, hostile.length + 1);
+    for (const cell of cells) {
+      assert.equal(cell.tagName, "th");
+      assert.equal(cell.children.length, 0);
+      assert.ok(cell.text.length <= 63, "a group name is cut to a sane length");
+    }
+    // The text is there to read, exactly as it was in the file.
+    assert.ok(cells.some((cell) => cell.text === hostile[0] + "MARK"));
+    // Upper and lower case versions were counted together: 2 leads each, 1 never answered.
+    for (const row of page.get("real-groups-rows").children.slice(0, -1)) {
+      assert.equal(row.children[1].text, "2");
+      assert.equal(row.children[4].text, "1");
+    }
+    // The column name in the title is plain text too.
+    assert.equal(page.get("real-groups-title").textContent, "Response time by owner" + hostile[0]);
+    assert.equal(page.get("real-groups-title").children.length, 0);
+  }
+  // A column number that is not in the file shows nothing.
+  page.pick("real-group", 99);
+  assert.equal(page.get("real-groups").hidden, true);
+  page.pick("real-group", "<script>");
+  assert.equal(page.get("real-groups").hidden, true);
+  assert.equal({}.leads, undefined);
+});
+
+test("a 200,000 row file split by a column with many values stays responsive and shows 20 rows", () => {
+  const page = openPage();
+  page.load(bigFile());
+  page.pick("real-mode", "stamps");
+  const start = Date.now();
+  page.pick("real-group", 3);
+  const ownerMs = Date.now() - start;
+  assert.equal(page.get("real-groups-rows").children.length, 20);
+  assert.match(page.get("real-groups-note").textContent, /300 values in this column/);
+  assert.match(page.get("real-groups-note").textContent, /280 more values with [\d,]+ leads are not shown/);
+  // Every row its own group: 200,000 values, still 20 rows on the page.
+  const again = Date.now();
+  page.pick("real-group", 0);
+  const idMs = Date.now() - again;
+  assert.equal(page.get("real-groups-rows").children.length, 20);
+  assert.match(page.get("real-groups-note").textContent, /200,000 values in this column/);
+  assert.ok(ownerMs < 5000, `splitting by owner took ${ownerMs} ms`);
+  assert.ok(idMs < 5000, `splitting by lead id took ${idMs} ms`);
+});
+
 test("the two timestamp settings only accept the choices on the page", () => {
   const page = openPage();
   page.get("real-sample").fire("click");

@@ -13,6 +13,7 @@ const {
   parseStamp,
   minutesBetween,
   responseTimes,
+  groupBreakdown,
   detectDayFirst,
   arrivalGrid,
   solveTarget,
@@ -666,4 +667,107 @@ test("response times from two columns can count business hours only", () => {
   );
   assert.deepEqual(times.minutes.slice(0, 2), [50, 0]);
   assert.equal(times.neverAnswered, 1);
+});
+
+test("leads are split by rep or source, slowest median first", () => {
+  const split = groupBreakdown(
+    [
+      { group: "Ana", minutes: 10 },
+      { group: "Ana", minutes: 20 },
+      { group: "Ana", minutes: 90 },
+      { group: "Ben", minutes: 200 },
+      { group: "Ben", minutes: 4 },
+      { group: "Ben", minutes: NaN, never: true },
+      { group: "Cy", minutes: 0.2 },
+      { group: "Cy", minutes: NaN },
+    ],
+    { targetMinutes: 20 },
+  );
+  assert.equal(split.ok, true);
+  assert.equal(split.total, 3);
+  assert.deepEqual(split.groups, [
+    { label: "Ben", leads: 3, answered: 2, never: 1, median: 102, withinTarget: 1 / 3 },
+    { label: "Ana", leads: 3, answered: 3, never: 0, median: 20, withinTarget: 2 / 3 },
+    // Times under one minute count as one minute, as in the other stats.
+    { label: "Cy", leads: 1, answered: 1, never: 0, median: 1, withinTarget: 1 },
+  ]);
+  // A row with no response time that is not marked never answered is left out and counted.
+  assert.equal(split.skipped, 1);
+  assert.deepEqual(split.rest, { groups: 0, leads: 0 });
+});
+
+test("group values are compared without letter case or outer spaces, and blanks are one row", () => {
+  const split = groupBreakdown([
+    { group: "Web form", minutes: 10 },
+    { group: " web FORM  ", minutes: 30 },
+    { group: "WEB FORM", minutes: 50 },
+    { group: "Web  form", minutes: 5 },
+    { group: "", minutes: 70 },
+    { group: "   ", minutes: 90 },
+    { group: undefined, minutes: 110 },
+    { group: null, minutes: NaN, never: true },
+  ]);
+  assert.deepEqual(
+    split.groups.map((group) => [group.label, group.leads, group.median, group.never]),
+    [["(blank)", 4, 90, 1], ["Web form", 3, 30, 0], ["Web  form", 1, 5, 0]],
+  );
+  // With no target the share is not worked out.
+  assert.equal(split.groups[0].withinTarget, null);
+});
+
+test("a group where nobody was answered sorts first, and ties go to the bigger group", () => {
+  const split = groupBreakdown(
+    [
+      { group: "b", minutes: 30 },
+      { group: "a", minutes: 30 },
+      { group: "big", minutes: 30 },
+      { group: "big", minutes: 30 },
+      { group: "ghost", never: true },
+      { group: "fast", minutes: 2 },
+    ],
+    { targetMinutes: 5 },
+  );
+  assert.deepEqual(split.groups.map((group) => group.label), ["ghost", "big", "a", "b", "fast"]);
+  assert.deepEqual(split.groups[0], { label: "ghost", leads: 1, answered: 0, never: 1, median: null, withinTarget: 0 });
+});
+
+test("only the 20 slowest groups are shown, with a count of the rest", () => {
+  const records = [];
+  for (let i = 0; i < 50; i++) {
+    records.push({ group: "rep " + i, minutes: 10 + i });
+    records.push({ group: "REP " + i, minutes: 10 + i });
+  }
+  const split = groupBreakdown(records);
+  assert.equal(split.total, 50);
+  assert.equal(split.groups.length, 20);
+  assert.equal(split.groups[0].label, "rep 49");
+  assert.equal(split.groups[19].label, "rep 30");
+  assert.deepEqual(split.rest, { groups: 30, leads: 60 });
+  assert.equal(groupBreakdown(records, { limit: 3 }).groups.length, 3);
+  assert.deepEqual(groupBreakdown(records, { limit: 50 }).rest, { groups: 0, leads: 0 });
+});
+
+test("a breakdown with nothing to split says so", () => {
+  assert.equal(groupBreakdown([]).ok, false);
+  const none = groupBreakdown([{ group: "a", minutes: NaN }, { group: "b", minutes: -4 }]);
+  assert.equal(none.ok, false);
+  assert.equal(none.skipped, 2);
+  assert.match(none.message, /No leads/);
+});
+
+test("group names from a file cannot reach object internals and are cut to a sane length", () => {
+  const split = groupBreakdown([
+    { group: "__proto__", minutes: 10 },
+    { group: "constructor", minutes: 20 },
+    { group: "toString", minutes: 30 },
+    { group: "hasOwnProperty", minutes: 40 },
+    { group: "x".repeat(5000), minutes: 50 },
+    { group: 42, minutes: 60 },
+  ]);
+  assert.deepEqual(
+    split.groups.map((group) => group.label),
+    ["42", "x".repeat(60) + "...", "hasOwnProperty", "toString", "constructor", "__proto__"],
+  );
+  assert.equal({}.leads, undefined);
+  assert.equal(Object.prototype.leads, undefined);
 });

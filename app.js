@@ -731,12 +731,15 @@
   function readColumn() {
     var column = Number(byId("real-column").value);
     var unit = Number(byId("real-unit").value);
+    var never = [];
     return {
       whenColumn: Number(byId("real-when").value),
       minutes: realFile.rows.map(function (row) {
         var text = cellText(row, column).trim().replace(/,/g, "");
+        never.push(text === "");
         return text === "" ? NaN : Number(text) * unit;
       }),
+      never: never,
     };
   }
 
@@ -784,6 +787,59 @@
     );
   }
 
+  // The breakdown by rep or source. A value from the file is only ever placed
+  // in a cell as plain text.
+  function renderGroups(read, stamps) {
+    var column = Number(byId("real-group").value);
+    var box = byId("real-groups");
+    box.hidden = true;
+    if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length)) return;
+    var target = numberFrom("targetMinutes");
+    var split = window.SpeedToLead.groupBreakdown(
+      realFile.rows.map(function (row, index) {
+        return { group: cellText(row, column), minutes: read.minutes[index], never: read.never[index] };
+      }),
+      { targetMinutes: target },
+    );
+    var note = byId("real-groups-note");
+    var body = byId("real-groups-rows");
+    body.textContent = "";
+    box.hidden = false;
+    var header = realFile.headers[column];
+    byId("real-groups-title").textContent = "Response time by " + (header.length > 60 ? header.slice(0, 60) + "..." : header);
+    byId("real-groups-table").hidden = !split.ok;
+    if (!split.ok) {
+      note.textContent = split.message;
+      return;
+    }
+    split.groups.forEach(function (group) {
+      addRow(body, [
+        group.label,
+        count.format(group.leads),
+        group.median === null ? "None answered" : duration(group.median),
+        group.withinTarget === null ? "No target" : percent(group.withinTarget * 100),
+        count.format(group.never),
+      ]);
+    });
+    note.textContent =
+      count.format(split.total) + (split.total === 1 ? " value" : " values") + " in this column, slowest median first." +
+      (split.rest.groups > 0
+        ? " The " + count.format(split.groups.length) + " slowest are shown. " + count.format(split.rest.groups) +
+          (split.rest.groups === 1 ? " more value" : " more values") + " with " + leadWord(split.rest.leads) +
+          (split.rest.groups === 1 ? " is" : " are") + " not shown."
+        : "") +
+      " Values that differ only in capital letters or outer spaces are counted together." +
+      (isFinite(target)
+        ? " Within target is the share of all of a group's leads answered within " + duration(target) +
+          ", so a lead that was never answered counts as missed."
+        : "") +
+      (stamps ? "" : " With one column of response times, a blank response time counts as never answered.") +
+      (split.skipped > 0
+        ? " " + leadWord(split.skipped, true) + " left out because " + (split.skipped === 1 ? "its" : "their") +
+          " response time could not be worked out."
+        : "");
+  }
+
   // Real response times from a file. The file is read here and goes nowhere.
   var realFile = null;
   var realStats = null;
@@ -796,6 +852,7 @@
     byId("real-stamp-fields").hidden = !stamps;
     if (!realFile) {
       renderHeat([], -1);
+      renderGroups(null);
       return;
     }
     var read = stamps ? readStamps() : readColumn();
@@ -803,12 +860,14 @@
     body.textContent = "";
     if (read.message) {
       renderHeat([], -1);
+      renderGroups(null);
       byId("real-table").hidden = true;
       byId("real-result").textContent = read.message;
       return;
     }
     var values = read.minutes;
     renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined);
+    renderGroups(read, stamps);
     var target = numberFrom("targetMinutes");
     var stats = window.SpeedToLead.responseStats(values, target, numberFrom("decay"));
     byId("real-table").hidden = !stats.ok;
@@ -852,18 +911,21 @@
     var when = byId("real-when");
     var created = byId("real-created");
     var responded = byId("real-responded");
-    [select, when, created, responded].forEach(function (list) {
+    var group = byId("real-group");
+    [select, when, created, responded, group].forEach(function (list) {
       list.textContent = "";
     });
-    var none = make("option", "", "Not used");
-    none.value = "-1";
-    when.appendChild(none);
+    [when, group].forEach(function (list) {
+      var none = make("option", "", "Not used");
+      none.value = "-1";
+      list.appendChild(none);
+    });
     var stampLike = /(^|[^a-z])(at|on|date|datetime|timestamp)$/i;
     var guess = -1;
     var whenGuess = -1;
     var respondedGuess = -1;
     parsed.headers.forEach(function (header, index) {
-      [select, when, created, responded].forEach(function (list) {
+      [select, when, created, responded, group].forEach(function (list) {
         var option = make("option", "", header);
         option.value = String(index);
         list.appendChild(option);
@@ -879,6 +941,7 @@
         respondedGuess = index;
     });
     select.value = String(guess);
+    group.value = "-1";
     when.value = String(whenGuess);
     created.value = String(whenGuess === -1 ? 0 : whenGuess);
     responded.value = String(respondedGuess === -1 ? Math.min(1, parsed.headers.length - 1) : respondedGuess);

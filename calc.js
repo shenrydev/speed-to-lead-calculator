@@ -609,6 +609,85 @@
     };
   }
 
+  // Splits leads by the value in one column, such as the rep or the source.
+  // Each record is { group, minutes, never }. `never` marks a lead that was
+  // never answered. A record with no usable response time that is not marked
+  // that way is left out and counted in `skipped`. Values are compared with
+  // outer spaces and letter case ignored, and a blank value is one group
+  // named "(blank)". Groups are sorted slowest median first, with a group
+  // where nobody was answered at the top. The share within target is of all
+  // the group's leads, so a lead that was never answered counts as missed.
+  var MAX_GROUPS_SHOWN = 20;
+  var MAX_GROUP_LABEL = 60;
+  var BLANK_GROUP = "(blank)";
+  function groupBreakdown(records, options) {
+    var target = options && isNumber(options.targetMinutes) ? options.targetMinutes : null;
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_GROUPS_SHOWN;
+    // No prototype, so a value like "constructor" is only ever a plain key.
+    var found = Object.create(null);
+    var groups = [];
+    var skipped = 0;
+    records.forEach(function (record) {
+      var usable = isNumber(record.minutes) && record.minutes >= 0;
+      if (!usable && !record.never) {
+        skipped += 1;
+        return;
+      }
+      var name = record.group === undefined || record.group === null ? "" : String(record.group).trim();
+      var key = name.toLowerCase();
+      var group = found[key];
+      if (!group) {
+        var label = name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
+        group = found[key] = { label: label, leads: 0, never: 0, within: 0, times: [] };
+        groups.push(group);
+      }
+      group.leads += 1;
+      if (!usable) {
+        group.never += 1;
+        return;
+      }
+      var minutes = Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES);
+      group.times.push(minutes);
+      if (target !== null && minutes <= target) group.within += 1;
+    });
+    if (groups.length === 0) return { ok: false, skipped: skipped, message: "No leads with a usable response time were found to split." };
+    var rows = groups.map(function (group) {
+      group.times.sort(function (a, b) {
+        return a - b;
+      });
+      return {
+        label: group.label,
+        leads: group.leads,
+        answered: group.times.length,
+        never: group.never,
+        median: group.times.length > 0 ? medianOf(group.times) : null,
+        withinTarget: target === null ? null : group.within / group.leads,
+      };
+    });
+    rows.sort(function (a, b) {
+      if (a.median !== b.median) {
+        if (a.median === null) return -1;
+        if (b.median === null) return 1;
+        return b.median - a.median;
+      }
+      if (a.leads !== b.leads) return b.leads - a.leads;
+      return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
+    });
+    var rest = rows.slice(limit);
+    return {
+      ok: true,
+      total: rows.length,
+      groups: rows.slice(0, limit),
+      rest: {
+        groups: rest.length,
+        leads: rest.reduce(function (sum, row) {
+          return sum + row.leads;
+        }, 0),
+      },
+      skipped: skipped,
+    };
+  }
+
   // "45 min", "1.7 hr", "2 days". Shared by the page, the chart, and the summary.
   function formatDuration(minutes) {
     function tidy(value) {
@@ -629,6 +708,7 @@
     parseStamp: parseStamp,
     minutesBetween: minutesBetween,
     responseTimes: responseTimes,
+    groupBreakdown: groupBreakdown,
     detectDayFirst: detectDayFirst,
     arrivalGrid: arrivalGrid,
     payback: payback,
