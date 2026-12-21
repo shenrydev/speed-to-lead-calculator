@@ -114,6 +114,89 @@
     };
   }
 
+  // Erlang C: the chance that a lead has to wait for a free rep. `load` is the
+  // work arriving, in reps: leads per minute times minutes spent on one lead.
+  // Built up one rep at a time from the Erlang B formula, which stays accurate
+  // for large teams where factorials would overflow.
+  function erlangC(reps, load) {
+    if (!isNumber(reps) || !isNumber(load) || reps < 1 || Math.floor(reps) !== reps || load < 0) return NaN;
+    if (load === 0) return 0;
+    if (load >= reps) return 1;
+    var blocked = 1;
+    for (var n = 1; n <= reps; n++) blocked = (load * blocked) / (n + load * blocked);
+    return blocked / (1 - (load / reps) * (1 - blocked));
+  }
+
+  // The share of leads (0 to 1) that reach a rep within the target wait.
+  // When the load is as large as the team, the queue grows without end.
+  function answeredWithin(reps, load, targetMinutes, handleMinutes) {
+    if (load >= reps) return 0;
+    return 1 - erlangC(reps, load) * Math.exp((-(reps - load) * targetMinutes) / handleMinutes);
+  }
+
+  // How many reps must be on at once so that enough leads are answered within
+  // the target. Assumes leads arrive at random through the staffed hours and
+  // each rep handles one lead at a time.
+  var WEEKS_PER_MONTH = 52 / 12;
+  var MAX_LOAD = 2000;
+  function staffing(input) {
+    var problems = [];
+    function check(key, label, min, max) {
+      var value = input[key];
+      if (!isNumber(value)) problems.push({ field: key, message: label + " must be a number." });
+      else if (value < min) problems.push({ field: key, message: label + " must be at least " + min + "." });
+      else if (value > max) problems.push({ field: key, message: label + " must be " + max + " or less." });
+    }
+    check("leadsPerMonth", "Leads per month", 0, 1e9);
+    check("hoursPerWeek", "Hours staffed per week", 1, 168);
+    check("handleMinutes", "Minutes to handle one lead", 0.1, 1440);
+    check("targetMinutes", "Target response time", 0, MAX_MINUTES);
+    check("sharePercent", "The share answered in time", 1, 99.9);
+    if (problems.length > 0) return { ok: false, problems: problems, message: problems[0].message };
+    if (input.leadsPerMonth === 0) return { ok: false, problems: [], message: "With no leads there is nothing to staff." };
+
+    var leadsPerHour = input.leadsPerMonth / (input.hoursPerWeek * WEEKS_PER_MONTH);
+    var load = (leadsPerHour / 60) * input.handleMinutes;
+    if (load > MAX_LOAD)
+      return {
+        ok: false,
+        problems: [],
+        message: "That is over " + MAX_LOAD + " reps' worth of work at the same time. This view stops there. Check the numbers.",
+      };
+
+    var goal = input.sharePercent / 100;
+    function shareAt(reps, blocked) {
+      if (load >= reps) return 0;
+      var waits = blocked / (1 - (load / reps) * (1 - blocked));
+      return 1 - waits * Math.exp((-(reps - load) * input.targetMinutes) / input.handleMinutes);
+    }
+    // Erlang B is carried from one team size to the next, so the search is one pass.
+    var blocked = 1;
+    var reps = 0;
+    var share = 0;
+    var before = 0;
+    while (share < goal && reps < 2 * MAX_LOAD + 100) {
+      reps += 1;
+      before = share;
+      blocked = (load * blocked) / (reps + load * blocked);
+      share = shareAt(reps, blocked);
+    }
+    if (share < goal) return { ok: false, problems: [], message: "No team size under " + reps + " reaches that. Check the numbers." };
+    var waits = blocked / (1 - (load / reps) * (1 - blocked));
+    return {
+      ok: true,
+      reps: reps,
+      share: share,
+      leadsPerHour: leadsPerHour,
+      load: load,
+      busy: load / reps,
+      averageWait: (waits * input.handleMinutes) / (reps - load),
+      // With one fewer rep. `keepsUp` is false when leads arrive faster than
+      // that team can handle them, so the queue never clears.
+      oneFewer: reps > 1 ? { reps: reps - 1, keepsUp: load < reps - 1, share: before } : null,
+    };
+  }
+
   // What the faster response time costs, set against what it earns.
   // Payback is the months of net gain needed to cover the one-time cost.
   function payback(monthlyGap, oneTimeCost, monthlyCost) {
@@ -413,6 +496,9 @@
     arrivalGrid: arrivalGrid,
     payback: payback,
     solveTarget: solveTarget,
+    erlangC: erlangC,
+    answeredWithin: answeredWithin,
+    staffing: staffing,
     revenueAt: revenueAt,
     calculate: calculate,
     validate: validate,

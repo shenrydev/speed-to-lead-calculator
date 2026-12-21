@@ -392,6 +392,60 @@
           </div>
           <button type="button" id="finder-apply" class="button no-print" disabled>Use as target</button>
         </section>
+
+        <section id="staffing" class="panel" aria-labelledby="staffing-title">
+          <h2 id="staffing-title">Staffing view</h2>
+          <p class="help">
+            How many reps must be on at once to answer leads within your target. It uses "Leads
+            per month" and "Target" from the form above.
+          </p>
+          <div class="no-print">
+            <div class="pair">
+              <div class="field">
+                <label for="staffHours">Hours staffed per week</label>
+                <input id="staffHours" type="number" inputmode="decimal" min="1" max="168" step="1" value="40" />
+              </div>
+              <div class="field">
+                <label for="handleMinutes">Minutes to handle one lead</label>
+                <input id="handleMinutes" type="number" inputmode="decimal" min="0.1" max="1440" step="1" value="10" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="staffShare">Leads that must be answered within the target (%)</label>
+              <input id="staffShare" type="number" inputmode="decimal" min="1" max="99.9" step="1" value="80" />
+            </div>
+          </div>
+          <p class="error" id="staffing-error" role="alert" hidden></p>
+          <div id="staffing-result" aria-live="polite">
+            <p class="headline-label">Reps needed on at once</p>
+            <p class="headline headline-small" id="staffReps"></p>
+            <dl class="stats">
+              <div>
+                <dt>Answered within target</dt>
+                <dd id="staffAnswered"></dd>
+              </div>
+              <div>
+                <dt>With one fewer rep</dt>
+                <dd id="staffFewer"></dd>
+              </div>
+              <div>
+                <dt>Average wait</dt>
+                <dd id="staffWait"></dd>
+              </div>
+              <div>
+                <dt>Time each rep is busy</dt>
+                <dd id="staffBusy"></dd>
+              </div>
+            </dl>
+            <p class="help" id="staffing-note"></p>
+          </div>
+          <p class="help">
+            What this assumes: leads arrive at random through the staffed hours, and none arrive
+            outside them. Every rep handles one lead at a time and does nothing else. A lead waits
+            until a rep is free. This is the Erlang C queueing model. Real days have rushes and
+            quiet spells, so treat the answer as the least you need, not a schedule.
+          </p>
+        </section>
       </div>
 
       <footer>

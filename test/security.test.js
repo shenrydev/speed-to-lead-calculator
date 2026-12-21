@@ -52,6 +52,20 @@ test("text from a file is only ever placed on the page as plain text", () => {
   assert.doesNotMatch(app, /createContextualFragment|DOMParser|srcdoc|\.setHTML|document\.execCommand\(\s*["']insertHTML/);
 });
 
+test("a scenario link only fills the form from parsed numbers and known choices", () => {
+  const app = read("app.js");
+  const reader = app.slice(app.indexOf("function readHash()"), app.indexOf("function copyText("));
+  assert.ok(reader.length > 0);
+  // Number fields must pass a strict pattern and are written back from the parsed number.
+  assert.match(reader, /\/\^\[0-9\.eE\+-\]\{1,24\}\$\/\.test\(raw\)/);
+  assert.match(reader, /byId\(id\)\.value = String\(value\)/);
+  // The two choices are checked against fixed lists.
+  assert.match(reader, /CURRENCIES\.indexOf\(code\) !== -1/);
+  assert.match(reader, /PERIODS\.indexOf\(period\) !== -1 \? period : "month"/);
+  // Nothing else in the reader writes to a field.
+  assert.equal(reader.match(/\.value = /g).length, 3);
+});
+
 test("there are no dependencies to compromise", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.dependencies, undefined);

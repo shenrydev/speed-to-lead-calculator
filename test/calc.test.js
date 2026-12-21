@@ -13,6 +13,9 @@ const {
   detectDayFirst,
   arrivalGrid,
   solveTarget,
+  erlangC,
+  answeredWithin,
+  staffing,
 } = require("../calc.js");
 
 const base = {
@@ -381,4 +384,129 @@ test("the target finder refuses a missing, zero, or absurd goal and bad inputs",
   assert.equal(solveTarget(base, 1e16).ok, false);
   assert.equal(solveTarget({ ...base, decay: 95 }, 100).ok, false);
   assert.equal(solveTarget({ ...base, currentMinutes: NaN }, 100).ok, false);
+});
+
+function close(actual, expected, tolerance) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} is not within ${tolerance} of ${expected}`);
+}
+
+test("Erlang C matches the closed forms for one and two reps", () => {
+  // One rep: the chance of waiting equals the share of time the rep is busy.
+  near(erlangC(1, 0.5), 0.5);
+  near(erlangC(1, 0.9), 0.9);
+  // Two reps, each busy a share r of the time: 2r^2 / (1 + r).
+  near(erlangC(2, 1), 1 / 3);
+  near(erlangC(2, 1.5), (2 * 0.75 * 0.75) / 1.75);
+});
+
+test("Erlang C matches published table values", () => {
+  close(erlangC(10, 5), 0.0361, 0.00005);
+  close(erlangC(11, 10), 0.6821, 0.00005);
+  close(erlangC(12, 10), 0.4494, 0.00005);
+  close(erlangC(13, 10), 0.2853, 0.00005);
+  close(erlangC(14, 10), 0.1741, 0.00005);
+  close(erlangC(100, 90), 0.2169, 0.00005);
+});
+
+test("Erlang C matches the textbook sum for many sizes", () => {
+  function direct(reps, load) {
+    let term = 1;
+    let sum = 0;
+    for (let k = 0; k < reps; k++) {
+      if (k > 0) term *= load / k;
+      sum += term;
+    }
+    const top = ((term * load) / reps) * (reps / (reps - load));
+    return top / (sum + top);
+  }
+  for (const [reps, load] of [[3, 0.2], [5, 4.9], [8, 3], [25, 20], [60, 48.5], [150, 140]]) near(erlangC(reps, load), direct(reps, load));
+});
+
+test("Erlang C handles the edges", () => {
+  assert.equal(erlangC(3, 0), 0);
+  assert.equal(erlangC(3, 3), 1);
+  assert.equal(erlangC(3, 7), 1);
+  assert.ok(Number.isNaN(erlangC(0, 1)));
+  assert.ok(Number.isNaN(erlangC(2.5, 1)));
+  assert.ok(Number.isNaN(erlangC(2, -1)));
+  // Large teams stay finite.
+  const big = erlangC(2100, 2000);
+  assert.ok(big > 0 && big < 1);
+});
+
+test("the share answered in time matches a standard worked example", () => {
+  // 200 leads an hour at 3 minutes each is a load of 10. Target wait: 20 seconds.
+  close(answeredWithin(14, 10, 20 / 60, 3), 0.8884, 0.00005);
+  close(answeredWithin(13, 10, 20 / 60, 3), 0.7956, 0.00005);
+  assert.equal(answeredWithin(10, 10, 20 / 60, 3), 0);
+  // With no allowed wait, the share is the chance of not waiting at all.
+  near(answeredWithin(12, 10, 0, 3), 1 - erlangC(12, 10));
+});
+
+test("staffing finds the smallest team that reaches the share", () => {
+  // 10 staffed hours a week is 43.33 hours a month, so this is 200 leads an hour.
+  const plan = staffing({ leadsPerMonth: (200 * 10 * 52) / 12, hoursPerWeek: 10, handleMinutes: 3, targetMinutes: 20 / 60, sharePercent: 80 });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.reps, 14);
+  near(plan.leadsPerHour, 200);
+  near(plan.load, 10);
+  near(plan.busy, 10 / 14);
+  close(plan.share, 0.8884, 0.00005);
+  assert.deepEqual({ reps: plan.oneFewer.reps, keepsUp: plan.oneFewer.keepsUp }, { reps: 13, keepsUp: true });
+  close(plan.oneFewer.share, 0.7956, 0.00005);
+  // Average wait is the chance of waiting times handling time over spare reps.
+  near(plan.averageWait, (erlangC(14, 10) * 3) / 4);
+});
+
+test("staffing answers are the smallest that work, across many inputs", () => {
+  for (const leadsPerMonth of [40, 500, 3000, 20000]) {
+    for (const handleMinutes of [4, 10, 45]) {
+      for (const sharePercent of [50, 80, 95]) {
+        const input = { leadsPerMonth, hoursPerWeek: 40, handleMinutes, targetMinutes: 5, sharePercent };
+        const plan = staffing(input);
+        assert.equal(plan.ok, true);
+        assert.ok(plan.share >= sharePercent / 100);
+        near(plan.share, answeredWithin(plan.reps, plan.load, 5, handleMinutes));
+        if (plan.reps > 1) {
+          near(plan.oneFewer.share, answeredWithin(plan.reps - 1, plan.load, 5, handleMinutes));
+          assert.ok(plan.oneFewer.share < sharePercent / 100);
+          assert.equal(plan.oneFewer.keepsUp, plan.load < plan.reps - 1);
+        } else assert.equal(plan.oneFewer, null);
+      }
+    }
+  }
+});
+
+test("staffing says when one fewer rep cannot keep up", () => {
+  // A load of 1.5 with a loose target: two reps are enough, one falls behind for good.
+  const plan = staffing({ leadsPerMonth: (9 * 40 * 52) / 12, hoursPerWeek: 40, handleMinutes: 10, targetMinutes: 60, sharePercent: 50 });
+  assert.equal(plan.reps, 2);
+  assert.deepEqual(plan.oneFewer, { reps: 1, keepsUp: false, share: 0 });
+});
+
+test("staffing refuses impossible or silly inputs with a clear message", () => {
+  const good = { leadsPerMonth: 500, hoursPerWeek: 40, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 };
+  assert.equal(staffing(good).ok, true);
+  const bad = [
+    [{ hoursPerWeek: 0 }, /at least 1/],
+    [{ hoursPerWeek: 169 }, /168 or less/],
+    [{ hoursPerWeek: NaN }, /must be a number/],
+    [{ handleMinutes: 0 }, /at least 0.1/],
+    [{ handleMinutes: 5000 }, /1440 or less/],
+    [{ targetMinutes: -1 }, /at least 0/],
+    [{ sharePercent: 100 }, /99.9 or less/],
+    [{ sharePercent: 0 }, /at least 1/],
+    [{ leadsPerMonth: -3 }, /at least 0/],
+    [{ leadsPerMonth: 0 }, /nothing to staff/],
+    [{ leadsPerMonth: 1e9, hoursPerWeek: 1, handleMinutes: 1440 }, /Check the numbers/],
+  ];
+  for (const [change, message] of bad) {
+    const plan = staffing({ ...good, ...change });
+    assert.equal(plan.ok, false);
+    assert.match(plan.message, message);
+  }
+  // The largest load the view accepts still gives a finite answer.
+  const edge = staffing({ leadsPerMonth: 2000 * 6 * 168 * (52 / 12) * 0.999, hoursPerWeek: 168, handleMinutes: 10, targetMinutes: 0, sharePercent: 99.9 });
+  assert.equal(edge.ok, true);
+  assert.ok(Number.isFinite(edge.share) && edge.reps > 1998);
 });

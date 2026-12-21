@@ -35,6 +35,11 @@
     return (Math.round(value * 10) / 10).toString() + "%";
   }
 
+  // A share of leads answered in time. A queue never reaches a full 100%.
+  function share(value) {
+    return value > 0.9995 && value < 1 ? "Over 99.9%" : percent(value * 100);
+  }
+
   var duration = window.SpeedToLead.formatDuration;
 
   function drawChart() {
@@ -175,7 +180,7 @@
   // to a server. The link is only built when someone asks for it. The address
   // bar is never updated while typing, so the numbers stay out of browser history.
   // A breakdown and a saved scenario are not part of the link.
-  var shared = fields.concat(["oneTimeCost", "monthlyCost", "goal"]);
+  var shared = fields.concat(["oneTimeCost", "monthlyCost", "goal", "staffHours", "handleMinutes", "staffShare"]);
   var PERIODS = ["month", "year"];
 
   function scenarioLink() {
@@ -213,7 +218,8 @@
     if (code !== null && CURRENCIES.indexOf(code) !== -1) byId("currency").value = code;
     // The same goes for the goal's period. A link with a goal and no period means per month.
     var period = params.get("goalPeriod");
-    if (params.get("goal") !== null) byId("goalPeriod").value = PERIODS.indexOf(period) !== -1 ? period : "month";
+    if (/^[0-9.eE+-]{1,24}$/.test(params.get("goal") || "") && Number(params.get("goal")) >= 0)
+      byId("goalPeriod").value = PERIODS.indexOf(period) !== -1 ? period : "month";
     try {
       history.replaceState(null, "", location.href.split("#")[0]);
     } catch (error) {
@@ -274,6 +280,7 @@
       lines.push("First-year net: " + signedMoney(costs.firstYearNet));
     }
     if (lastFinder) lines.push(lastFinder);
+    if (lastStaffing) lines.push(lastStaffing);
     if (lastSegments) {
       lines.push("");
       lines.push("Where the gap comes from, per year:");
@@ -366,6 +373,7 @@
   function setStale(stale) {
     byId("results").classList.toggle("stale", stale);
     byId("finder").classList.toggle("stale", stale);
+    byId("staffing").classList.toggle("stale", stale);
     ["copy-link", "copy-summary", "save-scenario", "print"].forEach(function (id) {
       byId(id).disabled = stale;
     });
@@ -464,6 +472,58 @@
   // run after it is set, and again with nothing when an input is invalid.
   function renderExtras() {
     renderFinder();
+    renderStaffing();
+  }
+
+  // Staffing view: reps needed on at once to answer leads within the target.
+  var lastStaffing = "";
+  function renderStaffing() {
+    lastStaffing = "";
+    var plan = lastResult
+      ? window.SpeedToLead.staffing({
+          leadsPerMonth: lastInput.leadsPerMonth,
+          hoursPerWeek: numberFrom("staffHours"),
+          handleMinutes: numberFrom("handleMinutes"),
+          targetMinutes: lastInput.targetMinutes,
+          sharePercent: numberFrom("staffShare"),
+        })
+      : { ok: false, problems: [], message: "Fix the inputs above first." };
+    var bad = {};
+    (plan.problems || []).forEach(function (problem) {
+      bad[problem.field] = true;
+    });
+    [["staffHours", "hoursPerWeek"], ["handleMinutes", "handleMinutes"], ["staffShare", "sharePercent"]].forEach(function (pair) {
+      if (bad[pair[1]]) byId(pair[0]).setAttribute("aria-invalid", "true");
+      else byId(pair[0]).removeAttribute("aria-invalid");
+    });
+    byId("staffing-error").hidden = plan.ok;
+    byId("staffing-result").hidden = !plan.ok;
+    if (!plan.ok) {
+      byId("staffing-error").textContent = plan.message;
+      return;
+    }
+    var target = duration(lastInput.targetMinutes);
+    var people = function (reps) {
+      return count.format(reps) + (reps === 1 ? " rep" : " reps");
+    };
+    var fewer = plan.oneFewer;
+    byId("staffReps").textContent = count.format(plan.reps);
+    byId("staffAnswered").textContent = share(plan.share);
+    byId("staffFewer").textContent = !fewer ? "No one to answer" : fewer.keepsUp ? share(fewer.share) : "Falls behind";
+    byId("staffWait").textContent = duration(plan.averageWait);
+    byId("staffBusy").textContent = percent(plan.busy * 100);
+    byId("staffing-note").textContent =
+      count.format(Math.round(lastInput.leadsPerMonth)) + " leads a month over " + numberFrom("staffHours") +
+      " staffed hours a week is about " + (Math.round(plan.leadsPerHour * 10) / 10).toString() + " leads an hour. With " +
+      people(plan.reps) + " on and " + numberFrom("handleMinutes") + " min spent on each lead, " + share(plan.share).toLowerCase() + " of leads are answered within " + target + ". " +
+      (!fewer
+        ? "One rep is the least a team can have."
+        : fewer.keepsUp
+          ? "With " + people(fewer.reps) + ", that drops to " + share(fewer.share) + "."
+          : "With " + people(fewer.reps) + ", leads arrive faster than the team can handle them, so the wait keeps growing.");
+    lastStaffing =
+      "Staffing: " + people(plan.reps) + " on at once to answer " + share(plan.share).toLowerCase() + " of leads within " + target +
+      ", at " + numberFrom("staffHours") + " staffed hours a week and " + numberFrom("handleMinutes") + " min per lead";
   }
 
   function addRow(body, cells) {
@@ -693,6 +753,7 @@
     }
     realFile = parsed;
     realFile.sample = sample;
+    if (sample) byId("real-unit").value = "1"; // the sample is in minutes
     var select = byId("real-column");
     var when = byId("real-when");
     select.textContent = "";
