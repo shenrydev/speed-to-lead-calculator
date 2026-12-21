@@ -328,17 +328,18 @@
     };
   }
 
-  // Reads the day of the week and the hour from a date and time as it is
-  // written. No time zone change is applied, so "09:15" is always hour 9.
+  // Reads a date and time as it is written. No time zone change is applied,
+  // so "09:15" is always 9:15 and a trailing "Z" or offset is ignored.
   // Accepts "2026-03-02 09:15", "2026-03-02T09:15:00Z", "3/2/2026 9:15 AM"
-  // and "02.03.2026 09:15". Returns { day, hour } with day 0 for Monday, or
-  // null when the text is not a date with a time.
-  var ISO_DATE = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})[T ,]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(am|pm)?\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2})?$/i;
-  var LOCAL_DATE = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})[T ,]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(am|pm)?$/i;
-  function parseWhen(text, dayFirst) {
+  // and "02.03.2026 09:15". Returns the parts as numbers, or null when the
+  // text is not a date with a time.
+  var ISO_DATE = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})[T ,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2})?$/i;
+  var LOCAL_DATE = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})[T ,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?$/i;
+  var MAX_DATE_TEXT = 40;
+  function readDate(text, dayFirst) {
     if (typeof text !== "string") return null;
     text = text.trim();
-    if (text === "" || text.length > 40) return null;
+    if (text === "" || text.length > MAX_DATE_TEXT) return null;
     var year, month, day;
     var parts = ISO_DATE.exec(text);
     if (parts) {
@@ -353,16 +354,149 @@
       day = Number(parts[dayFirst ? 1 : 2]);
     }
     var hour = Number(parts[4]);
-    var half = parts[6] ? parts[6].toLowerCase() : "";
+    var second = parts[6] ? Number(parts[6]) : 0;
+    var half = parts[7] ? parts[7].toLowerCase() : "";
     if (half) {
       if (hour < 1 || hour > 12) return null;
       hour = (hour % 12) + (half === "pm" ? 12 : 0);
     }
-    if (hour > 23 || Number(parts[5]) > 59 || year < 1970 || year > 2200) return null;
+    if (hour > 23 || Number(parts[5]) > 59 || second > 59 || year < 1970 || year > 2200) return null;
     // Building the date and reading it back rejects days like February 30.
     var date = new Date(Date.UTC(year, month - 1, day));
     if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-    return { day: (date.getUTCDay() + 6) % 7, hour: hour };
+    return {
+      year: year,
+      month: month,
+      day: day,
+      hour: hour,
+      minute: Number(parts[5]),
+      second: second,
+      weekday: (date.getUTCDay() + 6) % 7,
+      dayNumber: date.getTime() / 86400000,
+    };
+  }
+
+  // The day of the week and the hour from a date and time. Returns
+  // { day, hour } with day 0 for Monday, or null.
+  function parseWhen(text, dayFirst) {
+    var date = readDate(text, dayFirst);
+    return date ? { day: date.weekday, hour: date.hour } : null;
+  }
+
+  // A full timestamp, as minutes on one running clock, so that two of them
+  // can be subtracted. Takes the same formats as parseWhen. `dayNumber` counts
+  // whole days on the same clock, and `date` is the day as "2026-03-02".
+  function parseStamp(text, dayFirst) {
+    var date = readDate(text, dayFirst);
+    if (!date) return null;
+    function two(value) {
+      return (value < 10 ? "0" : "") + value;
+    }
+    return {
+      minutes: date.dayNumber * 1440 + date.hour * 60 + date.minute + date.second / 60,
+      day: date.weekday,
+      hour: date.hour,
+      dayNumber: date.dayNumber,
+      date: date.year + "-" + two(date.month) + "-" + two(date.day),
+    };
+  }
+
+  // Business hours: only time from `start` to `end` o'clock counts, and with
+  // `weekdaysOnly` only Monday to Friday. Returns what is wrong, or "".
+  function hoursProblem(hours) {
+    if (!hours || !isNumber(hours.start) || !isNumber(hours.end)) return "Pick a start and an end hour.";
+    if (Math.floor(hours.start) !== hours.start || Math.floor(hours.end) !== hours.end) return "Business hours must be whole hours.";
+    if (hours.start < 0 || hours.start > 23 || hours.end < 1 || hours.end > 24) return "Business hours must fall between 0 and 24.";
+    if (hours.end <= hours.start) return "The end of business hours must be after the start.";
+    return "";
+  }
+
+  // Working minutes from the start of the running clock up to `at`. Day 0 of
+  // the clock is a Thursday. Whole weeks are counted in one step, so this
+  // takes the same time for a gap of an hour or of ten years.
+  function workedUntil(at, hours) {
+    var perDay = (hours.end - hours.start) * 60;
+    var day = Math.floor(at / 1440);
+    var days = day;
+    if (hours.weekdaysOnly) {
+      var weeks = Math.floor(day / 7);
+      days = weeks * 5;
+      for (var d = weeks * 7; d < day; d++) if ((d + 3) % 7 < 5) days += 1;
+    }
+    var open = !hours.weekdaysOnly || (day + 3) % 7 < 5;
+    var today = open ? Math.min(Math.max(at - day * 1440 - hours.start * 60, 0), perDay) : 0;
+    return days * perDay + today;
+  }
+
+  // Minutes from one timestamp to a later one. With `hours`, only minutes
+  // inside business hours are counted. Returns null when either cannot be
+  // read or the hours are not usable, and a negative number when the second
+  // is before the first.
+  function minutesBetween(from, to, options) {
+    var dayFirst = !!(options && options.dayFirst);
+    var hours = options && options.hours ? options.hours : null;
+    if (hours && hoursProblem(hours)) return null;
+    var start = parseStamp(from, dayFirst);
+    var end = parseStamp(to, dayFirst);
+    if (!start || !end) return null;
+    if (end.minutes < start.minutes || !hours) return end.minutes - start.minutes;
+    return workedUntil(end.minutes, hours) - workedUntil(start.minutes, hours);
+  }
+
+  // Works out a response time for every lead from two timestamps. Each record
+  // is { created, responded }. Nothing is guessed: a blank first response is
+  // counted as never answered, a date that cannot be read is counted in
+  // badDates, and a response before the creation is counted in backwards.
+  // `minutes` and `never` line up with the records. A lead with no usable
+  // response time has NaN in `minutes`.
+  function responseTimes(records, options) {
+    var hours = options && options.hours ? options.hours : null;
+    if (hours && hoursProblem(hours)) return { ok: false, message: hoursProblem(hours) };
+    var dayFirst;
+    if (options && typeof options.dayFirst === "boolean") dayFirst = options.dayFirst;
+    else {
+      var texts = [];
+      records.forEach(function (record) {
+        texts.push(record.created, record.responded);
+      });
+      dayFirst = detectDayFirst(texts);
+    }
+    var minutes = [];
+    var never = [];
+    var answered = 0;
+    var neverAnswered = 0;
+    var badDates = 0;
+    var backwards = 0;
+    records.forEach(function (record) {
+      var value = NaN;
+      var unanswered = false;
+      var start = parseStamp(record.created, dayFirst);
+      if (!start) badDates += 1;
+      else if (typeof record.responded !== "string" || record.responded.trim() === "") {
+        unanswered = true;
+        neverAnswered += 1;
+      } else {
+        var end = parseStamp(record.responded, dayFirst);
+        if (!end) badDates += 1;
+        else if (end.minutes < start.minutes) backwards += 1;
+        else {
+          value = hours ? workedUntil(end.minutes, hours) - workedUntil(start.minutes, hours) : end.minutes - start.minutes;
+          answered += 1;
+        }
+      }
+      minutes.push(value);
+      never.push(unanswered);
+    });
+    return {
+      ok: true,
+      minutes: minutes,
+      never: never,
+      answered: answered,
+      neverAnswered: neverAnswered,
+      badDates: badDates,
+      backwards: backwards,
+      dayFirst: dayFirst,
+    };
   }
 
   // Dates like 3/4/2026 can be month first or day first. This looks through
@@ -492,6 +626,9 @@
     segmentGaps: segmentGaps,
     responseStats: responseStats,
     parseWhen: parseWhen,
+    parseStamp: parseStamp,
+    minutesBetween: minutesBetween,
+    responseTimes: responseTimes,
     detectDayFirst: detectDayFirst,
     arrivalGrid: arrivalGrid,
     payback: payback,

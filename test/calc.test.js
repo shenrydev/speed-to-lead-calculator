@@ -10,6 +10,9 @@ const {
   segmentGaps,
   responseStats,
   parseWhen,
+  parseStamp,
+  minutesBetween,
+  responseTimes,
   detectDayFirst,
   arrivalGrid,
   solveTarget,
@@ -509,4 +512,158 @@ test("staffing refuses impossible or silly inputs with a clear message", () => {
   const edge = staffing({ leadsPerMonth: 2000 * 6 * 168 * (52 / 12) * 0.999, hoursPerWeek: 168, handleMinutes: 10, targetMinutes: 0, sharePercent: 99.9 });
   assert.equal(edge.ok, true);
   assert.ok(Number.isFinite(edge.share) && edge.reps > 1998);
+});
+
+test("a full timestamp is read as written, in every accepted format", () => {
+  const monday = parseStamp("2026-03-02 09:15");
+  assert.deepEqual({ day: monday.day, hour: monday.hour, date: monday.date }, { day: 0, hour: 9, date: "2026-03-02" });
+  // Day numbers and minutes run on one clock that starts on 1 January 1970.
+  assert.equal(parseStamp("1970-01-01 00:00").minutes, 0);
+  assert.equal(parseStamp("1970-01-02 00:01").minutes, 1441);
+  assert.equal(monday.minutes, monday.dayNumber * 1440 + 9 * 60 + 15);
+  for (const text of ["2026-03-02T09:15:00Z", "2026-03-02T09:15:00+05:30", "3/2/2026 9:15 AM", "2026/03/02, 09:15"])
+    assert.equal(parseStamp(text).minutes, monday.minutes, text);
+  assert.equal(parseStamp("02.03.2026 09:15", true).minutes, monday.minutes);
+  // Seconds are kept.
+  near(parseStamp("2026-03-02 09:15:30").minutes - monday.minutes, 0.5);
+  near(parseStamp("3/2/2026 9:15:45 PM").minutes - monday.minutes, 12 * 60 + 0.75);
+  for (const bad of ["", "soon", "2026-03-02", "2026-02-30 10:00", "2026-03-02 10:00:75", "1772442900", "x".repeat(41), null, 12])
+    assert.equal(parseStamp(bad), null);
+});
+
+test("minutes between two timestamps cross midnight, month ends, and a leap day", () => {
+  assert.equal(minutesBetween("2026-03-02 09:15", "2026-03-02 09:45"), 30);
+  assert.equal(minutesBetween("2026-03-02 23:50", "2026-03-03 00:10"), 20);
+  assert.equal(minutesBetween("2026-01-31 23:30", "2026-02-01 00:30"), 60);
+  assert.equal(minutesBetween("2026-04-30 12:00", "2026-05-01 12:00"), 1440);
+  assert.equal(minutesBetween("2026-12-31 23:59", "2027-01-01 00:01"), 2);
+  // 2026 has no leap day and 2028 has one.
+  assert.equal(minutesBetween("2026-02-28 23:30", "2026-03-01 00:10"), 40);
+  assert.equal(minutesBetween("2028-02-28 23:30", "2028-03-01 00:10"), 1480);
+  assert.equal(minutesBetween("2028-02-29 08:00", "2028-02-29 08:05"), 5);
+  assert.equal(minutesBetween("2026-02-29 08:00", "2026-03-01 08:00"), null);
+  // A response days later, and one in another format.
+  assert.equal(minutesBetween("2026-03-02 09:00", "2026-03-12 10:30"), 10 * 1440 + 90);
+  assert.equal(minutesBetween("3/2/2026 9:00 AM", "2026-03-02T21:00:00Z"), 720);
+  assert.equal(minutesBetween("02/03/2026 09:00", "03/03/2026 09:00", { dayFirst: true }), 1440);
+  // No daylight saving step is applied: every day is 24 hours as written.
+  assert.equal(minutesBetween("2026-03-08 00:00", "2026-03-09 00:00"), 1440);
+  // Backwards gives a negative number, and unreadable gives null. Neither is guessed.
+  assert.equal(minutesBetween("2026-03-02 09:15", "2026-03-02 09:00"), -15);
+  assert.equal(minutesBetween("2026-03-02 09:15", ""), null);
+  assert.equal(minutesBetween("yesterday", "2026-03-02 09:00"), null);
+});
+
+const office = { start: 9, end: 17, weekdaysOnly: true };
+
+test("business hours count only working time between the two timestamps", () => {
+  const worked = (from, to, hours = office) => minutesBetween(from, to, { hours });
+  // Inside one working day nothing changes.
+  assert.equal(worked("2026-03-02 09:15", "2026-03-02 09:45"), 30);
+  // A lead at night starts its clock at 9 am on the next working day.
+  assert.equal(worked("2026-03-02 23:00", "2026-03-03 09:10"), 10);
+  assert.equal(worked("2026-03-03 06:30", "2026-03-03 09:10"), 10);
+  // Late afternoon to the next morning: 30 minutes today and 20 tomorrow.
+  assert.equal(worked("2026-03-02 16:30", "2026-03-03 09:20"), 50);
+  // Friday afternoon to Monday morning skips the whole weekend.
+  assert.equal(worked("2026-03-06 16:30", "2026-03-09 09:20"), 50);
+  assert.equal(worked("2026-03-07 11:00", "2026-03-09 09:05"), 5);
+  // Created and answered outside working hours: no working time passed.
+  assert.equal(worked("2026-03-06 23:00", "2026-03-07 03:00"), 0);
+  assert.equal(worked("2026-03-07 10:00", "2026-03-08 16:00"), 0);
+  // Two full working weeks, across a month end.
+  assert.equal(worked("2026-03-23 09:00", "2026-04-06 09:00"), 10 * 8 * 60);
+  // Across the leap day of 2028, a Tuesday.
+  assert.equal(worked("2028-02-28 16:00", "2028-03-01 10:00"), 60 + 480 + 60);
+  // With every day counted, the weekend hours count too.
+  assert.equal(worked("2026-03-06 16:30", "2026-03-09 09:20", { start: 9, end: 17, weekdaysOnly: false }), 30 + 480 + 480 + 20);
+  // All 24 hours of every day is the same as no business hours.
+  assert.equal(worked("2026-03-06 16:30", "2026-03-09 09:20", { start: 0, end: 24, weekdaysOnly: false }), minutesBetween("2026-03-06 16:30", "2026-03-09 09:20"));
+  // Backwards stays negative, so it is still caught.
+  assert.ok(worked("2026-03-03 10:00", "2026-03-02 10:00") < 0);
+});
+
+test("business hours agree with counting minute by minute", () => {
+  function slow(from, to, hours) {
+    let total = 0;
+    for (let at = parseStamp(from).minutes; at < parseStamp(to).minutes; at++) {
+      const weekday = (Math.floor(at / 1440) + 3) % 7;
+      const hour = Math.floor((at % 1440) / 60);
+      if (hour >= hours.start && hour < hours.end && (!hours.weekdaysOnly || weekday < 5)) total += 1;
+    }
+    return total;
+  }
+  const pairs = [
+    ["2026-03-02 00:00", "2026-03-02 23:59"],
+    ["2026-03-05 13:37", "2026-03-17 02:11"],
+    ["2026-02-27 18:20", "2026-03-02 08:59"],
+    ["2026-03-07 23:59", "2026-03-23 12:00"],
+    ["2028-02-25 07:00", "2028-03-04 19:30"],
+  ];
+  for (const hours of [office, { start: 0, end: 24, weekdaysOnly: true }, { start: 7, end: 22, weekdaysOnly: false }, { start: 23, end: 24, weekdaysOnly: true }])
+    for (const [from, to] of pairs) assert.equal(minutesBetween(from, to, { hours }), slow(from, to, hours), `${from} to ${to}`);
+});
+
+test("business hours that make no sense are refused", () => {
+  for (const hours of [{ start: 17, end: 9 }, { start: 9, end: 9 }, { start: -1, end: 9 }, { start: 9, end: 25 }, { start: 9.5, end: 17 }, { start: NaN, end: 17 }, {}]) {
+    assert.equal(minutesBetween("2026-03-02 09:00", "2026-03-02 10:00", { hours }), null);
+    const times = responseTimes([{ created: "2026-03-02 09:00", responded: "2026-03-02 10:00" }], { hours });
+    assert.equal(times.ok, false);
+    assert.ok(times.message.length > 0);
+  }
+});
+
+test("response times from two columns count what they leave out and never guess", () => {
+  const times = responseTimes([
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30" },
+    { created: "2026-03-31 23:50", responded: "2026-04-01 00:05" },
+    { created: "2026-03-02 09:00", responded: "" },
+    { created: "2026-03-02 09:00", responded: "   " },
+    { created: "2026-03-02 09:00", responded: "2026-03-02 08:00" },
+    { created: "not recorded", responded: "2026-03-02 09:30" },
+    { created: "", responded: "" },
+    { created: "2026-03-02 09:00", responded: "pending" },
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:00" },
+  ]);
+  assert.equal(times.ok, true);
+  assert.deepEqual(times.minutes.slice(0, 2), [30, 15]);
+  assert.equal(times.minutes[8], 0);
+  for (const index of [2, 3, 4, 5, 6, 7]) assert.ok(Number.isNaN(times.minutes[index]));
+  assert.deepEqual(times.never, [false, false, true, true, false, false, false, false, false]);
+  assert.deepEqual(
+    { answered: times.answered, neverAnswered: times.neverAnswered, badDates: times.badDates, backwards: times.backwards },
+    { answered: 3, neverAnswered: 2, badDates: 3, backwards: 1 },
+  );
+  // Every row is in exactly one count.
+  assert.equal(times.answered + times.neverAnswered + times.badDates + times.backwards, 9);
+  // The result feeds the same stats as a ready-made column.
+  const stats = responseStats(times.minutes, 20, 10);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.median, 15);
+});
+
+test("the two columns settle the date order together", () => {
+  // Only the response column shows that the file is day first.
+  const dayFirst = responseTimes([
+    { created: "02/03/2026 09:00", responded: "02/03/2026 09:20" },
+    { created: "03/03/2026 09:00", responded: "13/03/2026 09:00" },
+  ]);
+  assert.equal(dayFirst.dayFirst, true);
+  assert.deepEqual(dayFirst.minutes, [20, 14400]);
+  const monthFirst = responseTimes([{ created: "03/02/2026 09:00", responded: "03/13/2026 09:00" }]);
+  assert.equal(monthFirst.dayFirst, false);
+  assert.deepEqual(monthFirst.minutes, [11 * 1440]);
+});
+
+test("response times from two columns can count business hours only", () => {
+  const times = responseTimes(
+    [
+      { created: "2026-03-06 16:30", responded: "2026-03-09 09:20" },
+      { created: "2026-03-07 02:00", responded: "2026-03-07 03:00" },
+      { created: "2026-03-07 02:00", responded: "" },
+    ],
+    { hours: office },
+  );
+  assert.deepEqual(times.minutes.slice(0, 2), [50, 0]);
+  assert.equal(times.neverAnswered, 1);
 });

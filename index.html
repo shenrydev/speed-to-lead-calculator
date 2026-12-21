@@ -121,7 +121,8 @@
             <details id="real">
               <summary>Use real response times from a CSV</summary>
               <p class="help">
-                Export leads with a column that holds the time to first response. The file is read
+                Export leads with a column that holds the time to first response, or with two
+                columns: when the lead was created and when it was first answered. The file is read
                 in your browser and never uploaded.
               </p>
               <div class="field">
@@ -130,30 +131,83 @@
               </div>
               <button type="button" id="real-sample" class="button">Try a made-up sample</button>
               <div id="real-tools" hidden>
-                <div class="pair">
-                  <div class="field">
-                    <label for="real-column">Response time column</label>
-                    <select id="real-column"></select>
-                  </div>
-                  <div class="field">
-                    <label for="real-unit">The column is in</label>
-                    <select id="real-unit">
-                      <option value="1">Minutes</option>
-                      <option value="0.0166666666666667">Seconds</option>
-                      <option value="60">Hours</option>
-                    </select>
+                <div class="field">
+                  <label for="real-mode">Response times come from</label>
+                  <select id="real-mode">
+                    <option value="column">One column of response times</option>
+                    <option value="stamps">Two timestamps: created and first response</option>
+                  </select>
+                </div>
+                <div id="real-column-fields">
+                  <div class="pair">
+                    <div class="field">
+                      <label for="real-column">Response time column</label>
+                      <select id="real-column"></select>
+                    </div>
+                    <div class="field">
+                      <label for="real-unit">The column is in</label>
+                      <select id="real-unit">
+                        <option value="1">Minutes</option>
+                        <option value="0.0166666666666667">Seconds</option>
+                        <option value="60">Hours</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="field">
                     <label for="real-when">When the lead arrived column (optional)</label>
                     <select id="real-when" aria-describedby="real-when-help"></select>
                   </div>
+                </div>
+                <div id="real-stamp-fields" hidden>
+                  <div class="pair">
+                    <div class="field">
+                      <label for="real-created">Lead created column</label>
+                      <select id="real-created" aria-describedby="real-when-help"></select>
+                    </div>
+                    <div class="field">
+                      <label for="real-responded">First response column</label>
+                      <select id="real-responded" aria-describedby="real-stamp-help"></select>
+                    </div>
+                  </div>
+                  <p class="help" id="real-stamp-help">
+                    The response time is the first response minus the creation, with both read as
+                    written. A blank first response counts as never answered. A row where a date
+                    cannot be read, or the response is before the creation, is left out and counted.
+                  </p>
                   <div class="field">
-                    <label for="real-show">Show in each cell</label>
-                    <select id="real-show">
-                      <option value="median">Median response time</option>
-                      <option value="count">Number of leads</option>
+                    <label for="real-hours">Time that counts</label>
+                    <select id="real-hours" aria-describedby="real-hours-help">
+                      <option value="all">Every hour of every day</option>
+                      <option value="business">Business hours only</option>
                     </select>
                   </div>
+                  <div id="real-hours-fields" hidden>
+                    <div class="pair">
+                      <div class="field">
+                        <label for="real-open">Business hours start</label>
+                        <select id="real-open"></select>
+                      </div>
+                      <div class="field">
+                        <label for="real-close">Business hours end</label>
+                        <select id="real-close"></select>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="real-days">Days that count</label>
+                      <select id="real-days">
+                        <option value="weekdays">Monday to Friday</option>
+                        <option value="all">Every day</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p class="help" id="real-hours-help" aria-live="polite"></p>
+                </div>
+                <div class="field">
+                  <label for="real-show">Show in each cell of the day by hour grid</label>
+                  <select id="real-show">
+                    <option value="median">Median response time</option>
+                    <option value="count">Number of leads</option>
+                  </select>
                 </div>
                 <p class="help" id="real-when-help">
                   Pick a column with a date and a time to see which days and hours are slowest. The

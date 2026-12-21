@@ -79,3 +79,240 @@ test("typing never changes the address, so inputs stay out of browser history", 
   assert.equal(app.match(/replaceState/g).length, 1);
   assert.match(app, /replaceState\(null, "", location\.href\.split\("#"\)\[0\]\)/);
 });
+
+// A stand-in for the page, with just enough of the DOM to run app.js in Node.
+// It records every element the script makes and every attribute it sets, so
+// the tests below can check where text from a file ends up.
+function openPage() {
+  const vm = require("node:vm");
+  const made = [];
+  class Node {
+    constructor(tag) {
+      this.tagName = tag;
+      this.children = [];
+      this.attributes = {};
+      this.listeners = {};
+      this.text = "";
+      this.value = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.classList = { toggle() {}, add() {}, remove() {} };
+    }
+    set textContent(value) {
+      this.children = [];
+      this.text = String(value);
+    }
+    get textContent() {
+      return this.text + this.children.map((child) => child.textContent).join("");
+    }
+    get firstChild() {
+      return this.children[0] || null;
+    }
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      this.children = this.children.filter((item) => item !== child);
+    }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    }
+    removeAttribute(name) {
+      delete this.attributes[name];
+    }
+    addEventListener(type, handler) {
+      (this.listeners[type] = this.listeners[type] || []).push(handler);
+    }
+    fire(type, event) {
+      (this.listeners[type] || []).forEach((handler) => handler(Object.assign({ stopPropagation() {}, preventDefault() {}, target: this }, event)));
+    }
+    select() {}
+  }
+  const byId = {};
+  const document = {
+    body: new Node("body"),
+    getElementById(id) {
+      if (!byId[id]) byId[id] = new Node("div");
+      return byId[id];
+    },
+    createElement(tag) {
+      const node = new Node(String(tag).toLowerCase());
+      made.push(node);
+      return node;
+    },
+    execCommand() {
+      return false;
+    },
+  };
+  // Form fields start with the values index.html gives them.
+  for (const [, id, value] of html.matchAll(/<input id="([^"]+)"[^>]*\svalue="([^"]*)"/g)) document.getElementById(id).value = value;
+  for (const [, id, options] of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+    const first = options.match(/<option value="([^"]*)"/);
+    if (first) document.getElementById(id).value = first[1];
+  }
+  const window = {
+    document,
+    location: { hash: "", href: "http://localhost/" },
+    history: { replaceState() {} },
+    navigator: {},
+    setTimeout() {},
+    Intl,
+    URLSearchParams,
+    print() {},
+    addEventListener() {},
+    SpeedToLead: require("../calc.js"),
+    SpeedToLeadCsv: require("../csv.js"),
+    SpeedToLeadChart: { setCurrency() {}, draw() {} },
+    FileReader: class {
+      readAsText(file) {
+        this.result = file.text;
+        this.onload();
+      }
+    },
+  };
+  window.window = window;
+  vm.runInNewContext(read("app.js"), window);
+  return {
+    made,
+    get: (id) => document.getElementById(id),
+    // Loads CSV text the way picking a file does.
+    load(text) {
+      document.getElementById("real-file").fire("change", { target: { files: [{ size: text.length, text }], value: "" } });
+    },
+    // Picks a value in a control inside the CSV section.
+    pick(id, value) {
+      document.getElementById(id).value = String(value);
+      document.getElementById("real").fire("input");
+    },
+  };
+}
+
+// Text an attacker might put in a cell or a column name.
+const hostile = [
+  '<img src=x onerror="alert(1)">',
+  "<script>alert(2)</script>",
+  '"><svg onload=alert(3)>',
+  "javascript:alert(4)",
+  "__proto__",
+  "constructor",
+  "=HYPERLINK(\"http://example.invalid\")",
+];
+
+// Checks every element the script made: only harmless tags, and nothing from
+// the file in any attribute or property that a browser could act on.
+function assertOnlyPlainText(page, marker) {
+  const allowed = ["option", "tr", "th", "td", "span", "abbr", "li", "div", "input", "button", "textarea"];
+  for (const node of page.made) {
+    assert.ok(allowed.includes(node.tagName), `the script made a <${node.tagName}>`);
+    const places = Object.values(node.attributes).concat(
+      ["title", "className", "id", "href", "src", "type", "placeholder"].map((key) => (typeof node[key] === "string" ? node[key] : "")),
+    );
+    for (const text of places) {
+      assert.doesNotMatch(text, /[<>]|javascript:|onerror|onload/i, `file text reached an attribute: ${text}`);
+      if (marker) assert.ok(!text.includes(marker), `file text reached an attribute: ${text}`);
+    }
+  }
+}
+
+test("the made-up sample runs through the page with two timestamps", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  assert.equal(page.get("real-tools").hidden, false);
+  assert.match(page.get("real-result").textContent, /^Made-up sample\. \d+ leads read/);
+  page.pick("real-mode", "stamps");
+  assert.match(page.get("real-result").textContent, /worked out from the two timestamps/);
+  assert.match(page.get("real-result").textContent, /4 leads were never answered/);
+  assert.match(page.get("real-result").textContent, /1 lead was left out because the first response is before the creation/);
+  assert.equal(page.get("real-heat").hidden, false);
+  page.pick("real-hours", "business");
+  assert.match(page.get("real-hours-help").textContent, /9 am to 5 pm, Monday to Friday/);
+  assert.match(page.get("real-result").textContent, /Only business hours are counted/);
+  assertOnlyPlainText(page);
+});
+
+test("hostile text in timestamp cells and column names is only ever shown as text", () => {
+  const page = openPage();
+  const rows = [[hostile[0] + "MARK", hostile[1], "created_at", "first_response_at"]];
+  hostile.forEach((text, index) => rows.push([text, text, index % 2 ? text : "2026-03-02 09:00", index % 3 ? text : "2026-03-02 09:30"]));
+  rows.push(["a", "b", "2026-03-02 10:00", "2026-03-02 10:20"]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  for (const mode of ["column", "stamps"]) {
+    page.pick("real-mode", mode);
+    for (let column = 0; column < 4; column++) {
+      page.pick("real-column", column);
+      page.pick("real-when", column);
+      page.pick("real-created", column);
+      page.pick("real-responded", (column + 1) % 4);
+      assertOnlyPlainText(page, "MARK");
+    }
+  }
+  // The column name is on the page, as the plain text of an option.
+  const shown = page.made.filter((node) => node.text.includes("MARK"));
+  assert.ok(shown.length > 0);
+  for (const node of shown) assert.equal(node.tagName, "option");
+  assert.equal({}.polluted, undefined);
+});
+
+test("the two timestamp settings only accept the choices on the page", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  const before = page.get("real-result").textContent;
+  // An hour outside the list, or an end before the start, gives a message and no figures.
+  page.pick("real-hours", "business");
+  page.pick("real-open", "99");
+  assert.match(page.get("real-result").textContent, /Business hours must fall between 0 and 24/);
+  assert.equal(page.get("real-apply").disabled, true);
+  page.pick("real-open", "18");
+  assert.match(page.get("real-result").textContent, /end of business hours must be after the start/);
+  page.pick("real-open", "9");
+  // The same column twice is refused.
+  page.pick("real-responded", page.get("real-created").value);
+  assert.match(page.get("real-result").textContent, /two different columns/);
+  // An unknown mode or hours choice falls back to the default.
+  page.pick("real-responded", "3");
+  page.pick("real-hours", "<script>");
+  assert.equal(page.get("real-result").textContent, before);
+  page.pick("real-mode", "<script>");
+  assert.match(page.get("real-result").textContent, /leads read/);
+});
+
+test("a timestamp cell longer than a date is never read", () => {
+  const { parseStamp, responseTimes } = require("../calc.js");
+  assert.equal(parseStamp("2026-03-02 09:00" + " ".repeat(30) + "x"), null);
+  assert.equal(parseStamp("2026-03-02 09:00".padEnd(100000, "9")), null);
+  const times = responseTimes([{ created: "2026-03-02 09:00", responded: "2026-03-02 09:30" + "0".repeat(5000) }]);
+  assert.equal(times.badDates, 1);
+});
+
+// A 200,000 row file, the most the page reads.
+function bigFile() {
+  const lines = ["lead_id,created_at,first_response_at,owner,source,response_minutes"];
+  const two = (value) => String(value).padStart(2, "0");
+  for (let i = 0; i < 200000; i++) {
+    const day = 1 + (i % 28);
+    const hour = i % 24;
+    const wait = (i * 7) % 600;
+    const answered = `2026-03-${two(day + Math.floor((hour * 60 + wait) / 1440))} ${two(Math.floor((hour * 60 + wait) / 60) % 24)}:${two(wait % 60)}`;
+    lines.push(`L${i},2026-03-${two(day)} ${two(hour)}:00,${i % 50 === 0 ? "" : answered},Rep ${i % 300},Source ${i % 7},${wait}`);
+  }
+  return lines.join("\n");
+}
+
+test("a 200,000 row file with two timestamps stays responsive", () => {
+  const text = bigFile();
+  const page = openPage();
+  let start = Date.now();
+  page.load(text);
+  const loadMs = Date.now() - start;
+  start = Date.now();
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  const pickMs = Date.now() - start;
+  assert.match(page.get("real-result").textContent, /196,000 response times worked out/);
+  assert.match(page.get("real-result").textContent, /4,000 leads were never answered/);
+  // Generous limits, so a slow test machine does not fail. A laptop takes well under a second for each.
+  assert.ok(loadMs < 5000, `loading took ${loadMs} ms`);
+  assert.ok(pickMs < 5000, `two changes of setting took ${pickMs} ms`);
+});
