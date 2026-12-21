@@ -29,13 +29,14 @@ You can also download the repo, turn off your internet connection, and open `ind
 | Script injection into the page | The page never builds HTML from text. Trusted Types is enforced, so browsers that support it refuse to let any script do so. |
 | Running text as code | The policy blocks `eval` and similar. Inline scripts and inline styles are blocked too. |
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
-| A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid is built from numbers the page worked out, never from the file's text. |
-| A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 200,000 rows are read. |
+| A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid and the staffing by hour table are built from numbers the page worked out, never from the file's text. The breakdown by rep or source shows values from the file, and column names appear in the pickers and one heading. Each is placed as plain text, never as HTML, and never in a link or an attribute. |
+| A CSV value chosen to break the page's own code, such as `__proto__` | Values used to group leads are kept in a store with no built-in names, so they are only ever labels. |
+| A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 200,000 rows are read. A date cell over 40 characters is not read. The breakdown puts at most 20 rows on the page, and a value over 60 characters is cut short. Business hours are worked out in one step for each lead, however far apart the two dates are. |
 | Absurd inputs that break the math | Every input has an upper limit, so results are always finite numbers. |
 | A compromised dependency | There are none. |
 | Tracking or data left behind | No cookies, no local storage, no analytics, and nothing written to the address while you type. |
 
-Tests in `test/security.test.js` check these on every change, so a later edit cannot quietly remove one.
+Tests in `test/security.test.js` check these on every change, so a later edit cannot quietly remove one. They also run the page's script against files full of script and HTML, and against a 200,000 row file, and check where every piece of file text ends up.
 
 ## Limits you should know
 

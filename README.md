@@ -16,9 +16,12 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 - **Chart:** monthly revenue across response times, with today and target marked.
 - **Share it:** copy a link to your exact scenario, or copy a plain-text summary for chat or email.
 - **Real response times:** upload a CSV of your leads' response times. See the median, the spread, the share answered on target, and use the result as "today".
+- **Two timestamps:** no response time column? Pick the "lead created" and "first response" columns and the page works out each response time itself, with an option to count business hours only.
+- **Breakdown by rep or source:** pick any column to group by. See leads, median response time, share within target, and leads never answered for each value, slowest first.
 - **Day by hour grid:** add the column that says when each lead arrived. See the median response time for every hour of every day of the week, and a plain sentence naming the slowest block. A made-up sample is built in, so you can try it without a file.
 - **Target finder:** enter a revenue goal, per month or per year. The calculator works out the response time that reaches it, or tells you that speed alone cannot.
 - **Staffing view:** see how many reps must be on at once to answer leads within your target, and what happens with one fewer.
+- **Staffing by hour:** with a file loaded, see the reps needed in each four hour block of each day of the week, and which block needs the most.
 - **After hours view:** split leads into business hours and after hours, each with its own response time, and see how much of the gap each one owns.
 - **Lead source breakdown:** give up to 8 sources their own lead count and response time. The gap is split by source.
 - **Scenario compare:** save one scenario, change the inputs, and see the two side by side.
@@ -70,13 +73,30 @@ One average response time hides the spread. Two features deal with that.
 
 **Breakdowns.** Pick "Business hours and after hours" or "By lead source". Each group has its own lead count and response time. The calculator folds the groups into one blended response time: the single response time that would convert the same as your mix. It is at or below the plain average, because in this model conversion falls fastest in the first minutes. The result table then shows how much of the yearly gap comes from each group. The parts add up to the total.
 
-**A CSV of real response times.** Export your leads with a column that holds the time to first response, in minutes, seconds, or hours. The calculator reads up to 20 MB and 200,000 rows in your browser. It shows how many leads were answered in each time band, the median, the average, where the slowest tenth starts, and the share answered within your target. Press "Use as today's response time" to put the blended figure into the form. Blank cells and text are skipped. Times under one minute count as one minute.
+**A CSV of real response times.** Export your leads with a column that holds the time to first response, in minutes, seconds, or hours. If your export has two dates and no response time, see "Two timestamps" below. The calculator reads up to 20 MB and 200,000 rows in your browser. It shows how many leads were answered in each time band, the median, the average, where the slowest tenth starts, and the share answered within your target. Press "Use as today's response time" to put the blended figure into the form. Blank cells and text are skipped. Times under one minute count as one minute.
 
 **The day by hour grid.** Open "Use real response times from a CSV" and press "Try a made-up sample", or load your own file. In "When the lead arrived column", pick a column that holds a date and a time. The grid has one column for each day and one row for each hour. Each cell shows the median response time for leads that arrived in that hour. Switch "Show in each cell" to see lead counts. Every cell shows its figure as text, and the shading only repeats it. Above the grid, one sentence names the slowest day and four hour block that has at least 5 leads.
 
 Dates can look like `2026-03-02 09:15`, `2026-03-02T09:15:00Z`, `3/2/2026 9:15 AM`, or `02.03.2026 09:15`. The hour is used as written. No time zone change is applied, so a file in UTC gives a grid in UTC. Dates like `3/4/2026` are read month first, unless the file has a date that only works day first. Rows with a date that cannot be read are counted and reported under the grid.
 
-A shared link carries the blended totals, not the groups or the file.
+**Two timestamps.** Many exports have no response time column, only a date for when the lead was created and one for the first response. Set "Response times come from" to "Two timestamps", then pick the two columns. The response time is the first response minus the creation. Both are read as written, in the same formats as the grid, with no time zone change. Seconds are kept. Nothing is guessed:
+
+- A blank first response counts as never answered. Those leads are reported as their own number and are left out of the median and the other figures.
+- A row where either date cannot be read is left out and counted.
+- A row where the first response is before the creation is left out and counted.
+
+**Business hours.** Set "Time that counts" to "Business hours only" and pick a start hour, an end hour, and whether only Monday to Friday counts. Then only minutes inside those hours are counted. A lead that arrives at night starts its clock when the hours next open. With 9 am to 5 pm on weekdays, a lead created on Friday at 4:30 pm and answered on Monday at 9:20 am has a response time of 50 minutes: 30 on Friday and 20 on Monday. A lead that is created and answered outside those hours has no working time at all, so it counts as 1 minute, the shortest time this tool uses. There are no public holidays in this, and every day is 24 hours long.
+
+**Breakdown by rep or source.** In "Group by column", pick the column that holds the rep, the source, or anything else. The table has one row for each value, with its leads, median response time, share within target, and leads never answered. Rows are sorted slowest median first, and a value where nobody was answered comes first. Values are compared without capital letters or outer spaces, so "Web form" and "web form " are one row. Blank cells are one row named "(blank)". The 20 slowest values are shown, with a count of the rest. The share within target is of all of a value's leads, so a lead that was never answered counts as missed. With one column of response times, a blank response time counts as never answered in this table.
+
+**An example from the made-up sample.** Press "Try a made-up sample". It has 366 made-up leads over four weeks, with a creation date, a first response date, an owner, and a source. These figures come from running the page on that sample. They are an example of the output, not a benchmark:
+
+- With two timestamps: 359 response times worked out, 4 leads never answered, 2 left out for a date that could not be read, and 1 left out because the response is before the creation. The median is 47 minutes.
+- With business hours of 9 am to 5 pm on weekdays, the median of the same leads is 29 minutes.
+- Grouped by owner, with every hour counted, the slowest is "Rep E": 80 leads, a median of 1.6 hours, and 3 never answered. The fastest is "Rep A": 59 leads and a median of 20 minutes.
+- Staffing by hour, at the default 10 minutes per lead and 80% within a 5 minute target: the file covers 28 days, taken as 4 weeks, and the block that needs the most reps is Friday, 8 am to 12 pm, with 2 reps.
+
+A shared link carries the blended totals, not the groups, the file, or any of the file settings.
 
 ## Target finder
 
@@ -112,6 +132,19 @@ What it assumes:
 
 Real days have rushes and quiet spells. Treat the answer as the least you need, not a schedule.
 
+**Staffing by hour.** Load a file with the date and time each lead was created: the "When the lead arrived" column, or the "Lead created" column with two timestamps. Under the staffing view, a table then shows the reps needed in each four hour block of each day of the week, and one sentence names the block that needs the most. It uses the same target, minutes per lead, and share as the staffing view, and the same Erlang C math. It uses the leads in the file, not "Leads per month".
+
+The file covers some number of weeks, and the page works that out from the earliest and latest creation dates in it. It says how many days and weeks it assumed.
+
+```
+times a weekday falls in the file = counted from the earliest and latest creation dates
+leads per hour in a block = leads in that block / times that weekday falls in the file / 4
+load = leads per minute x minutes to handle one lead
+reps = the smallest team where the share answered in time meets your goal
+```
+
+Every lead with a readable creation date counts, answered or not. A block with no leads shows 0. If no creation date can be read, or the dates cover less than 7 days, the page says so and shows no table. It does not guess.
+
 ## How the math works
 
 The model assumes that each time response time doubles, you lose a fixed share of lead conversion.
@@ -134,13 +167,16 @@ Payback is the one-time cost divided by the monthly gain after added monthly cos
 ## Limits
 
 - The CSV reader takes files up to 20 MB and reads the first 200,000 rows.
-- The grid needs a date with a time. A date alone, a two digit year, or a number of seconds since 1970 is not read. Those rows are counted as not readable.
-- The grid does not change time zones, and it does not know your business hours.
+- The grid, the two timestamps, and staffing by hour all need a date with a time. A date alone, a two digit year, or a number of seconds since 1970 is not read. Those rows are counted as not readable.
+- No time zone change is applied anywhere. A "Z" or an offset like "+02:00" at the end of a time is ignored. If the created and first response columns are in different time zones, the response times will be off by that difference.
+- Business hours are the same every day, in whole hours, and cannot run past midnight. Public holidays count as working days. The day by hour grid places leads by the hour they arrived whether or not it is in business hours.
+- The breakdown shows the 20 slowest values. A value longer than 60 characters is cut short on the page.
+- Staffing by hour averages each block over the weeks in the file. A few weeks of data gives a rough average, and a block with a single lead still shows 1 rep. It assumes leads arrive at random and evenly inside each four hour block. Blocks are fixed: 12 am, 4 am, 8 am, and so on.
 - The slowest block is only named when a day and four hour block has at least 5 leads.
 - The target finder stops at one minute, and conversion never goes above 100%.
 - The staffing view covers one team answering one queue. It does not plan shifts, breaks, or busy hours. It stops when the work adds up to more than 2,000 reps at once. The share to answer in time can be 1% to 99.9%, because a queue with random arrivals never reaches 100%.
-- The printed report includes the target finder and the staffing view. It does not include the grid.
-- A shared link carries the revenue goal and the staffing inputs. It does not carry the file or the grid.
+- The printed report includes the target finder and the staffing view, with the staffing by hour table when a file is loaded. It does not include the grid or the breakdown.
+- A shared link carries the revenue goal and the staffing inputs. It does not carry the file, the grid, the breakdown, staffing by hour, or the choices made in the CSV section.
 
 The model is a planning aid. It does not account for lead quality, time of day, or channel, and it is not a forecast.
 
@@ -169,7 +205,7 @@ node --test
 | `style.css` | Styles, light and dark |
 | `test/calc.test.js` | Tests for the math |
 | `test/csv.test.js` | Tests for the CSV reader |
-| `test/security.test.js` | Tests that the security promises still hold |
+| `test/security.test.js` | Tests that the security promises still hold, including a run of the page's script against hostile and very large files |
 
 ## Want this on real data?
 
