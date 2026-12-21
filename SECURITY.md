@@ -9,6 +9,7 @@ Nothing leaves your browser.
 - A content security policy in `index.html` sets `default-src 'none'`. The browser itself refuses any network request the page tries to make, including to this project's author.
 - A response time file is read by your browser, on your device. It is never uploaded.
 - Nothing is saved, on a server or in your browser. A saved scenario lives only in the open page. The address bar does not change while you type, so your numbers do not end up in browser history. Reload the page and they are gone.
+- The made-up sample is built by the page itself. Loading it makes no request.
 - "Copy link to this scenario" builds a link with your numbers after the `#`. Browsers do not send that part of an address to any server. When someone opens the link, the page reads the numbers and then removes them from the address. Anyone you send the link to can see the numbers in it, and the link you opened stays in your own history.
 
 ## How to check this yourself
@@ -24,11 +25,11 @@ You can also download the repo, turn off your internet connection, and open `ind
 | Attack | Defense |
 |---|---|
 | Your numbers being sent somewhere | The content security policy blocks every outbound request. There is no code that makes one. |
-| Malicious code hidden in a shared link | Only known fields are read, and each must parse as a number. The currency must be one of five known codes. The form is filled from the parsed number, never from the link's text. |
+| Malicious code hidden in a shared link | Only known fields are read, and each must parse as a number. The currency must be one of five known codes, and the goal period must be "month" or "year". The form is filled from the parsed number, never from the link's text. |
 | Script injection into the page | The page never builds HTML from text. Trusted Types is enforced, so browsers that support it refuse to let any script do so. |
 | Running text as code | The policy blocks `eval` and similar. Inline scripts and inline styles are blocked too. |
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
-| A CSV cell that contains script or HTML | Cells are only ever read as numbers or shown as plain text. |
+| A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid is built from numbers the page worked out, never from the file's text. |
 | A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 200,000 rows are read. |
 | Absurd inputs that break the math | Every input has an upper limit, so results are always finite numbers. |
 | A compromised dependency | There are none. |
