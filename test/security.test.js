@@ -40,6 +40,18 @@ test("scripts never build HTML from text, run text as code, store data, or call 
   for (const name of scripts) assert.doesNotMatch(read(name), banned, `${name} uses a banned API`);
 });
 
+test("scripts never set inline styles, which the policy would block", () => {
+  const banned = /\.style\b|cssText|setAttribute\(\s*["']style["']|createElement\(\s*["']style["']\)/;
+  for (const name of scripts) assert.doesNotMatch(read(name), banned, `${name} sets a style from script`);
+});
+
+test("text from a file is only ever placed on the page as plain text", () => {
+  const app = read("app.js");
+  // Every node is built by one helper that sets textContent.
+  assert.match(app, /node\.textContent = text/);
+  assert.doesNotMatch(app, /createContextualFragment|DOMParser|srcdoc|\.setHTML|document\.execCommand\(\s*["']insertHTML/);
+});
+
 test("there are no dependencies to compromise", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.dependencies, undefined);

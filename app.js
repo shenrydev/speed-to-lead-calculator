@@ -474,6 +474,108 @@
     render();
   });
 
+  // "45m", "1.7h", "2d". Short enough to fit in a grid cell.
+  function shortDuration(minutes) {
+    function tidy(value) {
+      return (value < 10 ? Math.round(value * 10) / 10 : Math.round(value)).toString();
+    }
+    if (minutes < 59.5) return Math.round(minutes) + "m";
+    if (minutes < 1440) return tidy(minutes / 60) + "h";
+    return tidy(minutes / 1440) + "d";
+  }
+
+  // "12 am", "9 am", "12 pm". Hour 24 is the midnight that ends the day.
+  function hourName(hour) {
+    return (hour % 12 === 0 ? 12 : hour % 12) + (hour % 24 < 12 ? " am" : " pm");
+  }
+
+  // The day by hour grid. Every cell carries its figure as text, so the
+  // shading is never the only way to read it.
+  function renderHeat(values) {
+    var column = Number(byId("real-when").value);
+    var note = byId("real-heat-note");
+    byId("real-heat").hidden = true;
+    note.hidden = true;
+    byId("real-show").disabled = column < 0;
+    if (!realFile || !(column >= 0)) return;
+    var grid = window.SpeedToLead.arrivalGrid(
+      realFile.rows.map(function (row, index) {
+        return { when: String(row[column] === undefined ? "" : row[column]), minutes: values[index] };
+      }),
+    );
+    note.hidden = false;
+    if (!grid.ok) {
+      note.textContent = grid.message;
+      return;
+    }
+    note.textContent =
+      count.format(grid.used) + (grid.used === 1 ? " lead" : " leads") + " placed on the grid." +
+      (grid.badDates > 0
+        ? " " + count.format(grid.badDates) + (grid.badDates === 1 ? " lead was" : " leads were") +
+          " left off because the arrival date could not be read."
+        : "") +
+      (grid.dayFirst ? " Dates were read as day first." : "");
+    var slowest = grid.slowest;
+    byId("real-heat-slowest").textContent = slowest
+      ? "Slowest block with at least " + grid.minLeads + " leads: " + slowest.dayName + ", " + hourName(slowest.startHour) + " to " +
+        hourName(slowest.endHour) + ". Median " + duration(slowest.median) + " across " + count.format(slowest.count) + " leads."
+      : "No day and four hour block has " + grid.minLeads + " or more leads, so no slowest block is named.";
+
+    var showCount = byId("real-show").value === "count";
+    byId("real-heat-title").textContent = showCount ? "Leads by day and hour" : "Median response time by day and hour";
+    var head = byId("real-heat-head");
+    head.textContent = "";
+    var top = make("tr");
+    var corner = make("th", "", "Hour");
+    corner.scope = "col";
+    top.appendChild(corner);
+    grid.days.forEach(function (day) {
+      var cell = make("th");
+      cell.scope = "col";
+      cell.appendChild(make("abbr", "", day.slice(0, 3)));
+      cell.firstChild.title = day;
+      top.appendChild(cell);
+    });
+    head.appendChild(top);
+
+    var body = byId("real-heat-rows");
+    body.textContent = "";
+    for (var hour = 0; hour < 24; hour++) {
+      var row = make("tr");
+      var label = make("th", "", hourName(hour));
+      label.scope = "row";
+      row.appendChild(label);
+      for (var day = 0; day < 7; day++) {
+        var data = grid.cells[day][hour];
+        var cell = make("td", data.count > 0 ? "heat-" + data.band : "heat-none");
+        var full =
+          grid.days[day] + ", " + hourName(hour) + " to " + hourName(hour + 1) + ": " +
+          (data.count > 0
+            ? "median " + duration(data.median) + ", " + count.format(data.count) + (data.count === 1 ? " lead" : " leads")
+            : "no leads");
+        var seen = make("span", "", data.count === 0 ? "" : showCount ? count.format(data.count) : shortDuration(data.median));
+        seen.setAttribute("aria-hidden", "true");
+        cell.appendChild(seen);
+        cell.appendChild(make("span", "sr-only", full));
+        cell.title = full;
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
+
+    var legend = byId("real-heat-legend");
+    legend.textContent = "";
+    grid.bands.forEach(function (band, index) {
+      var item = make("li");
+      var swatch = make("span", "heat-swatch heat-" + index);
+      swatch.setAttribute("aria-hidden", "true");
+      item.appendChild(swatch);
+      item.appendChild(make("span", "", band));
+      legend.appendChild(item);
+    });
+    byId("real-heat").hidden = false;
+  }
+
   // Real response times from a file. The file is read here and goes nowhere.
   var realFile = null;
   var realStats = null;
@@ -481,13 +583,17 @@
     realStats = null;
     byId("real-apply").disabled = true;
     byId("real-tools").hidden = !realFile;
-    if (!realFile) return;
+    if (!realFile) {
+      renderHeat([]);
+      return;
+    }
     var column = Number(byId("real-column").value);
     var unit = Number(byId("real-unit").value);
     var values = realFile.rows.map(function (row) {
       var text = String(row[column] === undefined ? "" : row[column]).trim().replace(/,/g, "");
       return text === "" ? NaN : Number(text) * unit;
     });
+    renderHeat(values);
     var target = numberFrom("targetMinutes");
     var stats = window.SpeedToLead.responseStats(values, target, numberFrom("decay"));
     var body = byId("real-buckets");
@@ -503,6 +609,7 @@
     realStats = stats;
     byId("real-apply").disabled = false;
     byId("real-result").textContent =
+      (realFile.sample ? "Made-up sample. " : "") +
       count.format(stats.count) + " leads read" +
       (stats.skipped > 0 ? ", " + count.format(stats.skipped) + " skipped as blank or not a number" : "") +
       (realFile.truncated ? ", first " + count.format(MAX_ROWS) + " rows only" : "") +
@@ -510,6 +617,84 @@
       (isFinite(target) ? ". " + percent(stats.withinTarget * 100) + " were answered within your target" : "") +
       ". The one response time that converts the same as this mix: " + duration(stats.effectiveMinutes) + ".";
   }
+
+  // Reads CSV text into the response time tools and guesses the two columns.
+  function loadCsv(text, sample) {
+    realFile = null;
+    var parsed = window.SpeedToLeadCsv.parse(text, { maxRows: MAX_ROWS });
+    if (!parsed.ok) {
+      renderReal();
+      byId("real-result").textContent = parsed.message;
+      return;
+    }
+    realFile = parsed;
+    realFile.sample = sample;
+    var select = byId("real-column");
+    var when = byId("real-when");
+    select.textContent = "";
+    when.textContent = "";
+    var none = make("option", "", "Not used");
+    none.value = "-1";
+    when.appendChild(none);
+    var guess = 0;
+    var whenGuess = -1;
+    parsed.headers.forEach(function (header, index) {
+      [select, when].forEach(function (list) {
+        var option = make("option", "", header);
+        option.value = String(index);
+        list.appendChild(option);
+      });
+      if (guess === 0 && /response|first.?touch|time.?to|speed|minutes|mins/i.test(header)) guess = index;
+    });
+    parsed.headers.forEach(function (header, index) {
+      if (whenGuess === -1 && index !== guess && /arriv|creat|receiv|submit|inbound|date|timestamp/i.test(header)) whenGuess = index;
+    });
+    select.value = String(guess);
+    when.value = String(whenGuess);
+    renderReal();
+  }
+
+  // A small made-up file, so the tools can be tried without real data. Four
+  // weeks of leads: fast in working hours, slow at night and on weekends.
+  // The numbers come from a fixed sequence, so the sample is the same each time.
+  function sampleCsv() {
+    var seed = 20260302;
+    function next() {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    }
+    function two(value) {
+      return (value < 10 ? "0" : "") + value;
+    }
+    var rows = [["lead_id", "email", "arrived_at", "response_minutes"]];
+    for (var day = 0; day < 28; day++) {
+      var weekday = day % 7; // the sample starts on Monday 2 March 2026
+      var leads = weekday < 5 ? 14 + Math.floor(next() * 5) : 5 + Math.floor(next() * 3);
+      for (var i = 0; i < leads; i++) {
+        var hour = weekday < 5 && next() < 0.7 ? 8 + Math.floor(next() * 10) : Math.floor(next() * 24);
+        var minute = Math.floor(next() * 60);
+        var staffed = weekday < 5 && hour >= 9 && hour < 17;
+        // Outside working hours a lead waits for 9 am on the next working day.
+        var daysToOpen = hour < 9 && weekday < 5 ? 0 : weekday === 4 ? 3 : weekday === 5 ? 2 : 1;
+        var wait = staffed ? 3 + next() * 40 : daysToOpen * 1440 + (9 - hour) * 60 - minute + next() * 90;
+        var id = rows.length;
+        rows.push([
+          "L-" + (1000 + id),
+          "lead" + id + "@sample.example",
+          "2026-03-" + two(2 + day) + " " + two(hour) + ":" + two(minute),
+          Math.round(wait),
+        ]);
+      }
+    }
+    // Three rows with gaps, as a real export would have.
+    rows[20][2] = "not recorded";
+    rows[130][2] = "";
+    rows[75][3] = "";
+    return window.SpeedToLeadCsv.serialize(rows);
+  }
+  byId("real-sample").addEventListener("click", function () {
+    loadCsv(sampleCsv(), true);
+  });
 
   byId("real-file").addEventListener("change", function (event) {
     var file = event.target.files[0];
@@ -523,24 +708,7 @@
     }
     var reader = new FileReader();
     reader.onload = function () {
-      var parsed = window.SpeedToLeadCsv.parse(String(reader.result), { maxRows: MAX_ROWS });
-      if (!parsed.ok) {
-        renderReal();
-        byId("real-result").textContent = parsed.message;
-        return;
-      }
-      realFile = parsed;
-      var select = byId("real-column");
-      select.textContent = "";
-      var guess = 0;
-      parsed.headers.forEach(function (header, index) {
-        var option = make("option", "", header);
-        option.value = String(index);
-        select.appendChild(option);
-        if (guess === 0 && /response|first.?touch|time.?to|speed|minutes|mins/i.test(header)) guess = index;
-      });
-      select.value = String(guess);
-      renderReal();
+      loadCsv(String(reader.result), false);
     };
     reader.onerror = function () {
       byId("real-result").textContent = "That file could not be read.";

@@ -128,6 +128,7 @@
                 <label for="real-file">CSV file</label>
                 <input id="real-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
               </div>
+              <button type="button" id="real-sample" class="button">Try a made-up sample</button>
               <div id="real-tools" hidden>
                 <div class="pair">
                   <div class="field">
@@ -142,7 +143,22 @@
                       <option value="60">Hours</option>
                     </select>
                   </div>
+                  <div class="field">
+                    <label for="real-when">When the lead arrived column (optional)</label>
+                    <select id="real-when" aria-describedby="real-when-help"></select>
+                  </div>
+                  <div class="field">
+                    <label for="real-show">Show in each cell</label>
+                    <select id="real-show">
+                      <option value="median">Median response time</option>
+                      <option value="count">Number of leads</option>
+                    </select>
+                  </div>
                 </div>
+                <p class="help" id="real-when-help">
+                  Pick a column with a date and a time to see which days and hours are slowest. The
+                  hour is used as written in the file. No time zone change is applied.
+                </p>
                 <table id="real-table">
                   <thead>
                     <tr>
@@ -156,6 +172,22 @@
               </div>
               <p id="real-result" class="help" aria-live="polite"></p>
               <button type="button" id="real-apply" class="button" disabled>Use as today's response time</button>
+              <div id="real-heat" hidden>
+                <h3 id="real-heat-title">Median response time by day and hour</h3>
+                <p id="real-heat-slowest" class="heat-slowest" aria-live="polite"></p>
+                <div class="table-wrap" tabindex="0" role="region" aria-labelledby="real-heat-title">
+                  <table id="real-heat-table" class="heat" aria-labelledby="real-heat-title" aria-describedby="real-heat-key">
+                    <thead id="real-heat-head"></thead>
+                    <tbody id="real-heat-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-heat-key">
+                  Each cell is the hour a lead arrived. m is minutes, h is hours, d is days. An empty
+                  cell had no leads. Darker cells are slower:
+                </p>
+                <ul id="real-heat-legend" class="heat-legend"></ul>
+              </div>
+              <p id="real-heat-note" class="help" aria-live="polite" hidden></p>
             </details>
           </fieldset>
 

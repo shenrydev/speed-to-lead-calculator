@@ -165,6 +165,12 @@
     { label: "4 to 24 hr", upTo: 1440 },
     { label: "Over 24 hr", upTo: Infinity },
   ];
+  // The middle value of a list that is already sorted from low to high.
+  function medianOf(sorted) {
+    var middle = sorted.length / 2;
+    return sorted.length % 2 === 1 ? sorted[Math.floor(middle)] : (sorted[middle - 1] + sorted[middle]) / 2;
+  }
+
   function responseStats(values, targetMinutes, decay) {
     var times = values
       .filter(function (value) {
@@ -180,8 +186,7 @@
     function at(share) {
       return times[Math.min(times.length - 1, Math.floor(share * times.length))];
     }
-    var middle = times.length / 2;
-    var median = times.length % 2 === 1 ? times[Math.floor(middle)] : (times[middle - 1] + times[middle]) / 2;
+    var median = medianOf(times);
     var sum = 0;
     var weighted = 0;
     var within = 0;
@@ -216,6 +221,153 @@
     };
   }
 
+  // Reads the day of the week and the hour from a date and time as it is
+  // written. No time zone change is applied, so "09:15" is always hour 9.
+  // Accepts "2026-03-02 09:15", "2026-03-02T09:15:00Z", "3/2/2026 9:15 AM"
+  // and "02.03.2026 09:15". Returns { day, hour } with day 0 for Monday, or
+  // null when the text is not a date with a time.
+  var ISO_DATE = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})[T ,]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(am|pm)?\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2})?$/i;
+  var LOCAL_DATE = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})[T ,]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(am|pm)?$/i;
+  function parseWhen(text, dayFirst) {
+    if (typeof text !== "string") return null;
+    text = text.trim();
+    if (text === "" || text.length > 40) return null;
+    var year, month, day;
+    var parts = ISO_DATE.exec(text);
+    if (parts) {
+      year = Number(parts[1]);
+      month = Number(parts[2]);
+      day = Number(parts[3]);
+    } else {
+      parts = LOCAL_DATE.exec(text);
+      if (!parts) return null;
+      year = Number(parts[3]);
+      month = Number(parts[dayFirst ? 2 : 1]);
+      day = Number(parts[dayFirst ? 1 : 2]);
+    }
+    var hour = Number(parts[4]);
+    var half = parts[6] ? parts[6].toLowerCase() : "";
+    if (half) {
+      if (hour < 1 || hour > 12) return null;
+      hour = (hour % 12) + (half === "pm" ? 12 : 0);
+    }
+    if (hour > 23 || Number(parts[5]) > 59 || year < 1970 || year > 2200) return null;
+    // Building the date and reading it back rejects days like February 30.
+    var date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    return { day: (date.getUTCDay() + 6) % 7, hour: hour };
+  }
+
+  // Dates like 3/4/2026 can be month first or day first. This looks through
+  // the file for a number over 12 in either place. It returns true for day
+  // first, and false for month first or when the file does not settle it.
+  function detectDayFirst(texts) {
+    var firstOver = false;
+    var secondOver = false;
+    for (var i = 0; i < texts.length; i++) {
+      var parts = LOCAL_DATE.exec(String(texts[i] === undefined || texts[i] === null ? "" : texts[i]).trim());
+      if (!parts) continue;
+      if (Number(parts[1]) > 12) firstOver = true;
+      if (Number(parts[2]) > 12) secondOver = true;
+      if (firstOver && secondOver) return false;
+    }
+    return firstOver && !secondOver;
+  }
+
+  // Sorts leads into a grid of 7 days by 24 hours, by when each lead arrived,
+  // and gives the median response time and lead count for each cell. Each
+  // record is { when, minutes }. Records with no usable response time are
+  // skipped. Records with a date that cannot be read are counted in badDates.
+  // The slowest block is the day and four hour block with the highest median
+  // among blocks with at least `minLeads` leads.
+  var DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  var BLOCK_HOURS = 4;
+  var MIN_BLOCK_LEADS = 5;
+  function arrivalGrid(records, options) {
+    var minLeads = options && isNumber(options.minLeads) && options.minLeads >= 1 ? options.minLeads : MIN_BLOCK_LEADS;
+    var dayFirst =
+      options && typeof options.dayFirst === "boolean"
+        ? options.dayFirst
+        : detectDayFirst(
+            records.map(function (record) {
+              return record.when;
+            }),
+          );
+    var lists = [];
+    for (var i = 0; i < 7 * 24; i++) lists.push([]);
+    var used = 0;
+    var badDates = 0;
+    var skipped = 0;
+    records.forEach(function (record) {
+      if (!isNumber(record.minutes) || record.minutes < 0) {
+        skipped += 1;
+        return;
+      }
+      var when = parseWhen(record.when, dayFirst);
+      if (!when) {
+        badDates += 1;
+        return;
+      }
+      used += 1;
+      lists[when.day * 24 + when.hour].push(Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES));
+    });
+    if (used === 0) {
+      return {
+        ok: false,
+        badDates: badDates,
+        skipped: skipped,
+        message:
+          badDates > 0
+            ? "No dates in that column could be read. Use a date with a time, like 2026-03-02 09:15 or 3/2/2026 9:15 AM."
+            : "No usable response times were found, so there is nothing to place on the grid.",
+      };
+    }
+    function byNumber(a, b) {
+      return a - b;
+    }
+    var cells = DAYS.map(function (name, day) {
+      var row = [];
+      for (var hour = 0; hour < 24; hour++) {
+        var list = lists[day * 24 + hour].sort(byNumber);
+        var median = list.length > 0 ? medianOf(list) : null;
+        var band = null;
+        for (var b = 0; median !== null && b < BUCKETS.length; b++) {
+          if (median <= BUCKETS[b].upTo) {
+            band = b;
+            break;
+          }
+        }
+        row.push({ count: list.length, median: median, band: band });
+      }
+      return row;
+    });
+    var slowest = null;
+    for (var day = 0; day < 7; day++) {
+      for (var start = 0; start < 24; start += BLOCK_HOURS) {
+        var block = [];
+        for (var h = start; h < start + BLOCK_HOURS; h++) block = block.concat(lists[day * 24 + h]);
+        if (block.length < minLeads) continue;
+        var blockMedian = medianOf(block.sort(byNumber));
+        if (!slowest || blockMedian > slowest.median)
+          slowest = { day: day, dayName: DAYS[day], startHour: start, endHour: start + BLOCK_HOURS, median: blockMedian, count: block.length };
+      }
+    }
+    return {
+      ok: true,
+      used: used,
+      badDates: badDates,
+      skipped: skipped,
+      dayFirst: dayFirst,
+      minLeads: minLeads,
+      days: DAYS.slice(),
+      bands: BUCKETS.map(function (bucket) {
+        return bucket.label;
+      }),
+      cells: cells,
+      slowest: slowest,
+    };
+  }
+
   // "45 min", "1.7 hr", "2 days". Shared by the page, the chart, and the summary.
   function formatDuration(minutes) {
     function tidy(value) {
@@ -232,6 +384,9 @@
     blend: blend,
     segmentGaps: segmentGaps,
     responseStats: responseStats,
+    parseWhen: parseWhen,
+    detectDayFirst: detectDayFirst,
+    arrivalGrid: arrivalGrid,
     payback: payback,
     revenueAt: revenueAt,
     calculate: calculate,

@@ -1,6 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculate, conversionAt, deriveDecay, payback, formatDuration, blend, segmentGaps, responseStats } = require("../calc.js");
+const {
+  calculate,
+  conversionAt,
+  deriveDecay,
+  payback,
+  formatDuration,
+  blend,
+  segmentGaps,
+  responseStats,
+  parseWhen,
+  detectDayFirst,
+  arrivalGrid,
+} = require("../calc.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -187,4 +199,123 @@ test("response time stats give the median, the spread, and the share on target",
 test("response times under a minute count as one minute, and an empty list is refused", () => {
   assert.equal(responseStats([0, 0.2], 5, 10).median, 1);
   assert.equal(responseStats(["x"], 5, 10).ok, false);
+});
+
+test("a date and time is read as written, with Monday as day 0", () => {
+  // 2 March 2026 is a Monday.
+  assert.deepEqual(parseWhen("2026-03-02 09:15"), { day: 0, hour: 9 });
+  assert.deepEqual(parseWhen("2026-03-02T09:15:30"), { day: 0, hour: 9 });
+  assert.deepEqual(parseWhen("  2026-03-08 23:59  "), { day: 6, hour: 23 });
+  assert.deepEqual(parseWhen("3/2/2026 9:15 AM"), { day: 0, hour: 9 });
+  assert.deepEqual(parseWhen("3/2/2026 12:05 am"), { day: 0, hour: 0 });
+  assert.deepEqual(parseWhen("3/2/2026 12:05 PM"), { day: 0, hour: 12 });
+  assert.deepEqual(parseWhen("03/07/2026, 5:40 pm"), { day: 5, hour: 17 });
+});
+
+test("a time zone mark does not move the hour", () => {
+  assert.deepEqual(parseWhen("2026-03-02T23:30:00Z"), { day: 0, hour: 23 });
+  assert.deepEqual(parseWhen("2026-03-02T23:30:00.000+05:30"), { day: 0, hour: 23 });
+  assert.deepEqual(parseWhen("2026-03-02 23:30 -0800"), { day: 0, hour: 23 });
+});
+
+test("day first dates are read when asked for", () => {
+  assert.deepEqual(parseWhen("02/03/2026 09:15", true), { day: 0, hour: 9 });
+  assert.deepEqual(parseWhen("02.03.2026 09:15", true), { day: 0, hour: 9 });
+  assert.equal(parseWhen("25/03/2026 09:15", false), null);
+  assert.deepEqual(parseWhen("25/03/2026 09:15", true), { day: 2, hour: 9 });
+});
+
+test("text that is not a date with a time is refused", () => {
+  const bad = [
+    "",
+    "soon",
+    "2026-03-02",
+    "2026-02-30 10:00",
+    "2026-13-01 10:00",
+    "2026-03-02 24:00",
+    "2026-03-02 10:60",
+    "3/2/2026 13:00 PM",
+    "3/2/26 10:00",
+    "1772442900",
+    "<b>2026-03-02 10:00</b>",
+    "2026-03-02 10:00 " + "x".repeat(40),
+  ];
+  for (const text of bad) assert.equal(parseWhen(text), null, `${text} should not parse`);
+  assert.equal(parseWhen(undefined), null);
+  assert.equal(parseWhen(12), null);
+});
+
+test("the date order is worked out from the file", () => {
+  assert.equal(detectDayFirst(["3/2/2026 9:00", "4/5/2026 9:00"]), false);
+  assert.equal(detectDayFirst(["3/2/2026 9:00", "25/3/2026 9:00"]), true);
+  assert.equal(detectDayFirst(["3/25/2026 9:00"]), false);
+  assert.equal(detectDayFirst(["25/3/2026 9:00", "3/25/2026 9:00"]), false);
+  assert.equal(detectDayFirst(["2026-03-25 09:00", undefined, ""]), false);
+});
+
+test("leads are sorted into a day by hour grid with a median and a count", () => {
+  const grid = arrivalGrid([
+    { when: "2026-03-02 09:05", minutes: 10 },
+    { when: "2026-03-02 09:50", minutes: 30 },
+    { when: "2026-03-09 09:20", minutes: 20 },
+    { when: "2026-03-07 22:10", minutes: 600 },
+    { when: "2026-03-07 22:40", minutes: 0.2 },
+  ]);
+  assert.equal(grid.ok, true);
+  assert.equal(grid.used, 5);
+  assert.equal(grid.cells.length, 7);
+  assert.equal(grid.cells[0].length, 24);
+  assert.deepEqual(grid.cells[0][9], { count: 3, median: 20, band: 1 });
+  // Times under one minute count as one minute, as in the other stats.
+  assert.deepEqual(grid.cells[5][22], { count: 2, median: 300.5, band: 4 });
+  assert.deepEqual(grid.cells[3][3], { count: 0, median: null, band: null });
+  let total = 0;
+  for (const row of grid.cells) for (const cell of row) total += cell.count;
+  assert.equal(total, grid.used);
+});
+
+test("dates that cannot be read are counted, not dropped quietly", () => {
+  const grid = arrivalGrid([
+    { when: "2026-03-02 09:05", minutes: 10 },
+    { when: "not recorded", minutes: 10 },
+    { when: "", minutes: 10 },
+    { when: "2026-03-02 09:05", minutes: NaN },
+    { when: "nonsense", minutes: NaN },
+  ]);
+  assert.equal(grid.used, 1);
+  assert.equal(grid.badDates, 2);
+  assert.equal(grid.skipped, 2);
+
+  const none = arrivalGrid([{ when: "tomorrow", minutes: 10 }]);
+  assert.equal(none.ok, false);
+  assert.equal(none.badDates, 1);
+  assert.match(none.message, /could be read/);
+  assert.equal(arrivalGrid([{ when: "2026-03-02 09:05", minutes: NaN }]).ok, false);
+  assert.equal(arrivalGrid([]).ok, false);
+});
+
+test("the slowest block needs enough leads to matter", () => {
+  const records = [];
+  // Five leads on Tuesday between 8 am and noon, answered in about an hour.
+  for (let i = 0; i < 5; i++) records.push({ when: `2026-03-03 ${8 + (i % 4)}:15`, minutes: 50 + i * 5 });
+  // Six leads on Saturday night, answered the next working day.
+  for (let i = 0; i < 6; i++) records.push({ when: `2026-03-07 2${i % 4}:30`, minutes: 2000 + i });
+  // One very slow lead on Sunday. One lead is not enough to name the block.
+  records.push({ when: "2026-03-08 03:00", minutes: 9000 });
+  const grid = arrivalGrid(records);
+  assert.deepEqual(grid.slowest, { day: 5, dayName: "Saturday", startHour: 20, endHour: 24, median: 2002.5, count: 6 });
+  assert.equal(grid.minLeads, 5);
+
+  assert.equal(arrivalGrid(records.slice(0, 4)).slowest, null);
+  assert.equal(arrivalGrid(records, { minLeads: 1 }).slowest.dayName, "Sunday");
+});
+
+test("a day first file is placed on the right days", () => {
+  const grid = arrivalGrid([
+    { when: "02/03/2026 09:00", minutes: 10 },
+    { when: "25/03/2026 09:00", minutes: 10 },
+  ]);
+  assert.equal(grid.dayFirst, true);
+  assert.equal(grid.cells[0][9].count, 1); // 2 March 2026, a Monday
+  assert.equal(grid.cells[2][9].count, 1); // 25 March 2026, a Wednesday
 });
