@@ -466,6 +466,10 @@
     result.scenarios.forEach(function (scenario) {
       addRow(body, [duration(scenario.minutes), percent(scenario.conversionRate), money.format(scenario.revenue)]);
     });
+
+    // The file summary below uses the target and the decay from this form, so it
+    // is worked out again when either changes.
+    if (realFile && realInputs !== numberFrom("targetMinutes") + "|" + numberFrom("decay")) renderReal();
   }
 
   // The panels under the calculator. They read the last good result, so they
@@ -1008,8 +1012,10 @@
   // Real response times from a file. The file is read here and goes nowhere.
   var realFile = null;
   var realStats = null;
+  var realInputs = "";
   function renderReal() {
     realStats = null;
+    realInputs = numberFrom("targetMinutes") + "|" + numberFrom("decay");
     byId("real-apply").disabled = true;
     byId("real-tools").hidden = !realFile;
     var stamps = byId("real-mode").value === "stamps";
