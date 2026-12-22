@@ -22,7 +22,15 @@ const {
   erlangC,
   answeredWithin,
   staffing,
+  responseBuckets,
+  groupExport,
+  bucketExport,
+  staffingExport,
+  timeZones,
+  readOffset,
+  offsetLabel,
 } = require("../calc.js");
+const { serialize, parse } = require("../csv.js");
 
 const base = {
   leadsPerMonth: 1000,
@@ -931,4 +939,245 @@ test("the file's dates feed straight into reps by block", () => {
   near(plan.blocks[2][2].leadsPerHour, 3);
   assert.equal(plan.blocks[2][2].reps, staffing({ leadsPerMonth: (3 * 40 * 52) / 12, hoursPerWeek: 40, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 }).reps);
   assert.equal(plan.peak.dayName, "Wednesday");
+});
+
+// Time zone setting
+
+test("the time zone list runs from UTC-12:00 to UTC+14:00 in half hours", () => {
+  const zones = timeZones();
+  assert.equal(zones.length, 53);
+  assert.deepEqual(zones[0], { minutes: -720, label: "UTC-12:00" });
+  assert.deepEqual(zones[zones.length - 1], { minutes: 840, label: "UTC+14:00" });
+  assert.equal(offsetLabel(0), "UTC+00:00");
+  assert.equal(offsetLabel(330), "UTC+05:30");
+  assert.equal(offsetLabel(-210), "UTC-03:30");
+  for (const zone of zones) assert.equal(readOffset(String(zone.minutes)), zone.minutes);
+});
+
+test("the time zone picker only accepts an offset from the list", () => {
+  for (const bad of ["written", "", "15", "45", "-750", "900", "1e2", " 60", "60 ", "+60", "0x3c", "<script>", "60.0", "9999", "-0", "060", null, undefined, 60, {}]) {
+    assert.equal(readOffset(bad), null, `${bad} should mean as written`);
+  }
+  assert.equal(readOffset("0"), 0);
+});
+
+test("as written stays as it was: no offset, null, or an offset off the list changes nothing", () => {
+  for (const offset of [undefined, null, 15, 900, -1000, "60", NaN, Infinity]) {
+    assert.deepEqual(parseWhen("2026-03-02T23:30:00Z", false, offset), { day: 0, hour: 23 });
+    assert.deepEqual(parseWhen("2026-03-02 23:30 -0800", false, offset), { day: 0, hour: 23 });
+    assert.equal(parseStamp("2026-03-02 09:15", false, offset).minutes, parseStamp("2026-03-02 09:15").minutes);
+  }
+});
+
+test("a fixed offset moves a time with no zone, or one in UTC, to that zone", () => {
+  // 11:30 pm on Monday in UTC is 4:30 am on Tuesday at UTC+05:00.
+  for (const text of ["2026-03-02 23:30", "2026-03-02T23:30:00Z", "2026-03-02 23:30 UTC", "2026-03-02 23:30 gmt", "3/2/2026 11:30 PM"]) {
+    assert.deepEqual(parseWhen(text, false, 300), { day: 1, hour: 4 }, text);
+  }
+  // 2:15 am on Monday in UTC is 6:15 pm on Sunday at UTC-08:00.
+  const stamp = parseStamp("2026-03-02 02:15:30", false, -480);
+  assert.equal(stamp.day, 6);
+  assert.equal(stamp.hour, 18);
+  assert.equal(stamp.date, "2026-03-01");
+  assert.equal(stamp.minutes, parseStamp("2026-03-01 18:15:30").minutes);
+  // Half hours work, and an offset of zero leaves a UTC time alone.
+  assert.deepEqual(parseWhen("2026-03-02 09:15", false, 330), { day: 0, hour: 14 });
+  assert.deepEqual(parseWhen("2026-03-02 09:45", false, -210), { day: 0, hour: 6 });
+  assert.deepEqual(parseWhen("2026-03-02 09:15Z", false, 0), { day: 0, hour: 9 });
+  // Month ends, leap days and year ends roll over.
+  assert.equal(parseStamp("2028-02-28 22:00", false, 180).date, "2028-02-29");
+  assert.equal(parseStamp("2026-12-31 20:00", false, 840).date, "2027-01-01");
+  assert.equal(parseStamp("2026-01-01 03:00", false, -720).date, "2025-12-31");
+});
+
+test("with an offset picked, a time that carries its own offset is converted first", () => {
+  // 9:00 at +02:00 is 7:00 UTC, which is 2:00 am at UTC-05:00.
+  assert.deepEqual(parseWhen("2026-03-02T09:00:00+02:00", false, -300), { day: 0, hour: 2 });
+  assert.deepEqual(parseWhen("2026-03-02 09:00 +0200", false, 120), { day: 0, hour: 9 });
+  assert.deepEqual(parseWhen("2026-03-02T23:30:00.000-08:00", false, 0), { day: 1, hour: 7 });
+  // Two columns in different zones now line up: both are 7:00 UTC.
+  assert.equal(minutesBetween("2026-03-02T09:00:00+02:00", "2026-03-02T07:30:00Z", { offsetMinutes: 0 }), 30);
+  assert.equal(minutesBetween("2026-03-02T09:00:00+02:00", "2026-03-02T07:30:00Z"), -90);
+  // An offset no zone has is not read.
+  assert.equal(parseWhen("2026-03-02 09:00 +9900", false, 0), null);
+  assert.equal(parseWhen("2026-03-02 09:00 +0260", false, 0), null);
+  assert.deepEqual(parseWhen("2026-03-02 09:00 +9900"), { day: 0, hour: 9 });
+});
+
+test("a date pushed outside the years this tool reads is not read", () => {
+  assert.equal(parseStamp("1970-01-01 03:00", false, -720), null);
+  assert.equal(parseStamp("2200-12-31 20:00", false, 840), null);
+  assert.notEqual(parseStamp("1970-01-01 03:00", false, 0), null);
+});
+
+test("every hour of every day gives the same response time in any zone", () => {
+  const records = [
+    { created: "2026-03-06 16:30", responded: "2026-03-09 09:20" },
+    { created: "2026-03-02 23:00", responded: "" },
+  ];
+  const written = responseTimes(records);
+  for (const zone of timeZones()) {
+    const moved = responseTimes(records, { offsetMinutes: zone.minutes });
+    assert.equal(moved.minutes[0], written.minutes[0]);
+    assert.equal(moved.neverAnswered, 1);
+  }
+});
+
+test("business hours are counted in the chosen zone", () => {
+  const hours = { start: 9, end: 17, weekdaysOnly: true };
+  // Written: created Friday 4:30 pm, answered Monday 9:20 am. 30 + 20 working minutes.
+  const records = [{ created: "2026-03-06 16:30", responded: "2026-03-09 09:20" }];
+  assert.equal(responseTimes(records, { hours }).minutes[0], 50);
+  // At UTC-05:00 that is Friday 11:30 am to Monday 4:20 am: the rest of Friday, 5.5 hours.
+  assert.equal(responseTimes(records, { hours, offsetMinutes: -300 }).minutes[0], 330);
+  assert.equal(minutesBetween("2026-03-06 16:30", "2026-03-09 09:20", { hours, offsetMinutes: -300 }), 330);
+  // At UTC+10:00 the lead arrives on Saturday at 2:30 am, so only Monday counts: 9 am to 5 pm is 8 hours.
+  assert.equal(responseTimes(records, { hours, offsetMinutes: 600 }).minutes[0], 480);
+});
+
+test("the day by hour grid and the staffing counts move with the zone", () => {
+  const records = [];
+  // Four weeks of leads every Monday at 11 pm as written.
+  for (const day of ["02", "09", "16", "23"]) for (let i = 0; i < 3; i++) records.push({ when: `2026-03-${day} 23:1${i}`, minutes: 10 });
+  const written = arrivalGrid(records);
+  assert.equal(written.cells[0][23].count, 12);
+  const moved = arrivalGrid(records, { offsetMinutes: 120 });
+  assert.equal(moved.cells[0][23].count, 0);
+  assert.equal(moved.cells[1][1].count, 12);
+  assert.equal(moved.used, 12);
+  assert.equal(moved.slowest.dayName, "Tuesday");
+  const texts = records.map((record) => record.when).concat(["2026-03-29 12:00"]);
+  const span = arrivalSpan(texts, undefined, 120);
+  assert.equal(span.counts[1][1], 12);
+  assert.equal(span.counts[0][23], 0);
+  assert.equal(span.firstDate, "2026-03-03");
+  assert.equal(arrivalSpan(texts).firstDate, "2026-03-02");
+  const plan = staffingByBlock({ counts: span.counts, occurrences: span.occurrences, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 });
+  assert.equal(plan.peak.dayName, "Tuesday");
+  assert.equal(plan.peak.startHour, 0);
+});
+
+// Response time buckets
+
+test("buckets count leads in six bands, each including its upper limit", () => {
+  const buckets = responseBuckets([0.5, 4.9, 5, 5.1, 30, 31, 60, 61, 240, 241, 1440, 1441, 90000]);
+  assert.equal(buckets.ok, true);
+  assert.deepEqual(buckets.rows.map((row) => row.label), ["5 min or less", "5 to 30 min", "30 to 60 min", "1 to 4 hr", "4 to 24 hr", "Over 24 hr"]);
+  assert.deepEqual(buckets.rows.map((row) => row.count), [3, 2, 2, 2, 2, 2]);
+  assert.equal(buckets.total, 13);
+  assert.equal(buckets.answered, 13);
+  assert.equal(buckets.never, null);
+  assert.equal(buckets.largest, 3);
+  near(buckets.rows.reduce((sum, row) => sum + row.share, 0), 1);
+});
+
+test("buckets agree with the response time stats on the same list", () => {
+  const values = [2, 4, 10, 45, 300, 3000, NaN, -1, "7", null, Infinity];
+  const buckets = responseBuckets(values);
+  assert.deepEqual(buckets.rows.map((row) => row.count), responseStats(values, 5, 10).buckets.map((bucket) => bucket.count));
+  assert.equal(buckets.total, 6);
+});
+
+test("with two timestamps the buckets add a never answered row, and shares cover every lead", () => {
+  const buckets = responseBuckets([3, 20, NaN, NaN], 2);
+  assert.equal(buckets.rows.length, 7);
+  const last = buckets.rows[6];
+  assert.deepEqual([last.key, last.label, last.count], ["never", "Never answered", 2]);
+  assert.equal(buckets.total, 4);
+  assert.equal(buckets.answered, 2);
+  assert.equal(buckets.never, 2);
+  near(last.share, 0.5);
+  near(buckets.rows[0].share, 0.25);
+  near(buckets.rows.reduce((sum, row) => sum + row.share, 0), 1);
+  // Nobody was answered: the row still shows them.
+  const none = responseBuckets([NaN], 3);
+  assert.equal(none.ok, true);
+  assert.equal(none.rows[6].share, 1);
+  assert.equal(none.largest, 3);
+  // A zero is still a row, so the table keeps its shape.
+  assert.equal(responseBuckets([3], 0).rows.length, 7);
+});
+
+test("buckets with nothing to count are refused, and a bad never count is ignored", () => {
+  assert.equal(responseBuckets([]).ok, false);
+  assert.equal(responseBuckets([NaN, -4], 0).ok, false);
+  assert.equal(responseBuckets(undefined).ok, false);
+  for (const bad of [-1, NaN, Infinity, "4", null, undefined]) assert.equal(responseBuckets([3], bad).rows.length, 6);
+});
+
+// CSV downloads
+
+test("the bucket download has one row for each bucket, as numbers", () => {
+  const rows = bucketExport(responseBuckets([3, 20, 20, 50000], 1));
+  assert.deepEqual(rows[0], ["Answered in", "Leads", "Share (%)"]);
+  assert.equal(rows.length, 8);
+  assert.deepEqual(rows[1], ["5 min or less", 1, 20]);
+  assert.deepEqual(rows[2], ["5 to 30 min", 2, 40]);
+  assert.deepEqual(rows[7], ["Never answered", 1, 20]);
+  assert.equal(serialize(rows).split("\r\n")[2], "5 to 30 min,2,40");
+  // Nothing to export gives the header alone.
+  assert.deepEqual(bucketExport({ ok: false }), [rows[0]]);
+  assert.deepEqual(bucketExport(null), [rows[0]]);
+});
+
+test("the breakdown download has every figure in the table, and blanks where there is none", () => {
+  const split = groupBreakdown(
+    [
+      { group: "Rep A", minutes: 4 },
+      { group: "Rep A", minutes: 21.333 },
+      { group: "Rep B", minutes: NaN, never: true },
+    ],
+    { targetMinutes: 5 },
+  );
+  const rows = groupExport(split, "owner");
+  assert.deepEqual(rows[0], ["owner", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]);
+  assert.deepEqual(rows[1], ["Rep B", 1, 0, 1, "", 0]);
+  assert.deepEqual(rows[2], ["Rep A", 2, 2, 0, 12.67, 50]);
+  // With no target the share is blank, and a missing column name falls back.
+  const open = groupExport(groupBreakdown([{ group: "x", minutes: 3 }]), "  ");
+  assert.equal(open[0][0], "Value");
+  assert.equal(open[1][5], "");
+  assert.deepEqual(groupExport({ ok: false }, "owner").length, 1);
+});
+
+test("a breakdown download keeps formula-like names and column names as text", () => {
+  const hostile = ['=HYPERLINK("http://example.invalid")', "+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "\r=1+1", "<script>alert(1)</script>", "__proto__", "constructor"];
+  const split = groupBreakdown(hostile.map((group, index) => ({ group: "x" + group, minutes: index + 1 })).concat(hostile.map((group) => ({ group, minutes: 3 }))), { targetMinutes: 5, limit: 1000 });
+  for (const header of hostile) {
+    const text = serialize(groupExport(split, header));
+    const back = parse(text);
+    assert.equal(back.ok, true);
+    const cells = [back.headers[0]].concat(back.rows.map((row) => row[0]));
+    for (const cell of cells) assert.doesNotMatch(cell, /^[=+\-@\t\r]/, `${JSON.stringify(cell)} could run as a formula`);
+    // The figures are still plain numbers.
+    for (const row of back.rows) assert.match(row[1], /^\d+$/);
+  }
+  // The values are all there, each with a leading apostrophe where it was needed.
+  const names = parse(serialize(groupExport(split, "owner"))).rows.map((row) => row[0]);
+  assert.ok(names.includes("'=HYPERLINK(\"http://example.invalid\")"));
+  assert.ok(names.includes("'-2+3"));
+  assert.ok(names.includes("<script>alert(1)</script>"));
+  assert.ok(names.includes("__proto__"));
+  assert.equal({}.polluted, undefined);
+});
+
+test("the staffing download has one row for each day and block", () => {
+  const texts = [];
+  for (const day of ["04", "11", "18", "25"]) for (let i = 0; i < 6; i++) texts.push(`2026-03-${day} 10:0${i}`);
+  texts.push("2026-03-02 00:00", "2026-03-29 23:59");
+  const span = arrivalSpan(texts);
+  const plan = staffingByBlock({ counts: span.counts, occurrences: span.occurrences, handleMinutes: 10, targetMinutes: 5, sharePercent: 80 });
+  const rows = staffingExport(plan);
+  assert.deepEqual(rows[0], ["Day", "Block start (hour)", "Block end (hour)", "Leads in the file", "Leads per hour", "Reps needed"]);
+  assert.equal(rows.length, 1 + 7 * 6);
+  assert.deepEqual(rows[1], ["Monday", 0, 4, 1, 0.06, 1]);
+  assert.deepEqual(rows[2], ["Monday", 4, 8, 0, 0, 0]);
+  const wednesday = rows.find((row) => row[0] === "Wednesday" && row[1] === 8);
+  assert.deepEqual(wednesday, ["Wednesday", 8, 12, 24, 1.5, plan.blocks[2][2].reps]);
+  assert.deepEqual(rows[42].slice(0, 3), ["Sunday", 20, 24]);
+  // It reads back as the same table.
+  const back = parse(serialize(rows));
+  assert.equal(back.rows.length, 42);
+  assert.deepEqual(back.rows[0], ["Monday", "0", "4", "1", "0.06", "1"]);
+  assert.deepEqual(staffingExport({ ok: false }).length, 1);
 });

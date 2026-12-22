@@ -284,6 +284,42 @@
     { label: "4 to 24 hr", upTo: 1440 },
     { label: "Over 24 hr", upTo: Infinity },
   ];
+  var NEVER_LABEL = "Never answered";
+
+  // The place in BUCKETS of a response time in minutes.
+  function bucketIndex(minutes) {
+    for (var i = 0; i < BUCKETS.length - 1; i++) if (minutes <= BUCKETS[i].upTo) return i;
+    return BUCKETS.length - 1;
+  }
+
+  // Counts leads in each response time bucket. `values` are response times in
+  // minutes, cleaned the same way as in responseStats(). `never` is the
+  // number of leads that were never answered. Leave it out, as with one
+  // column of response times, and there is no such row. Each share is of all
+  // the leads counted here, the never answered ones included, so the shares
+  // add up to 1. `largest` is the biggest count, for scaling a bar chart.
+  function responseBuckets(values, never) {
+    var rows = BUCKETS.map(function (bucket, index) {
+      return { key: "bucket-" + index, label: bucket.label, count: 0, share: 0 };
+    });
+    var answered = 0;
+    (values || []).forEach(function (value) {
+      if (!isNumber(value) || value < 0) return;
+      rows[bucketIndex(Math.min(Math.max(value, MIN_MINUTES), MAX_MINUTES))].count += 1;
+      answered += 1;
+    });
+    var hasNever = isNumber(never) && never >= 0;
+    if (hasNever) rows.push({ key: "never", label: NEVER_LABEL, count: Math.floor(never), share: 0 });
+    var total = answered + (hasNever ? Math.floor(never) : 0);
+    if (total === 0) return { ok: false, message: "No leads with a response time were found to count." };
+    var largest = 0;
+    rows.forEach(function (row) {
+      row.share = row.count / total;
+      if (row.count > largest) largest = row.count;
+    });
+    return { ok: true, total: total, answered: answered, never: hasNever ? Math.floor(never) : null, largest: largest, rows: rows };
+  }
+
   // The middle value of a list that is already sorted from low to high.
   function medianOf(sorted) {
     var middle = sorted.length / 2;
@@ -317,12 +353,7 @@
       sum += minutes;
       weighted += weight(minutes, usableDecay);
       if (isNumber(targetMinutes) && minutes <= targetMinutes) within += 1;
-      for (var i = 0; i < BUCKETS.length; i++) {
-        if (minutes <= BUCKETS[i].upTo) {
-          buckets[i].count += 1;
-          break;
-        }
-      }
+      buckets[bucketIndex(minutes)].count += 1;
     });
     var mean = sum / times.length;
     var effective =
@@ -340,15 +371,50 @@
     };
   }
 
-  // Reads a date and time as it is written. No time zone change is applied,
-  // so "09:15" is always 9:15 and a trailing "Z" or offset is ignored.
+  // A time zone setting is a fixed offset from UTC in minutes, in whole or
+  // half hours from UTC-12:00 to UTC+14:00. It never follows daylight saving
+  // changes. Anything else, null included, means "as written".
+  var MIN_OFFSET = -720;
+  var MAX_OFFSET = 840;
+  function usableOffset(value) {
+    return isNumber(value) && value >= MIN_OFFSET && value <= MAX_OFFSET && value % 30 === 0;
+  }
+
+  // "UTC+05:30", "UTC-08:00", "UTC+00:00".
+  function offsetLabel(minutes) {
+    var size = Math.abs(minutes);
+    var hours = Math.floor(size / 60);
+    return "UTC" + (minutes < 0 ? "-" : "+") + (hours < 10 ? "0" : "") + hours + ":" + (size % 60 === 0 ? "00" : "30");
+  }
+
+  // Every offset the time zone picker offers, lowest first.
+  function timeZones() {
+    var list = [];
+    for (var minutes = MIN_OFFSET; minutes <= MAX_OFFSET; minutes += 30) list.push({ minutes: minutes, label: offsetLabel(minutes) });
+    return list;
+  }
+
+  // Turns the picker's value into an offset in minutes. Returns null, which
+  // means "as written", for anything that is not one of the offered offsets.
+  function readOffset(value) {
+    if (typeof value !== "string" || !/^-?\d{1,3}$/.test(value)) return null;
+    var minutes = Number(value);
+    // Only the exact text of an offered value: "-0" and "060" are not on the list.
+    return usableOffset(minutes) && String(minutes) === value ? minutes : null;
+  }
+
+  // Reads a date and time. With no offset it is read as it is written: no
+  // time zone change is applied, so "09:15" is always 9:15 and a trailing "Z"
+  // or offset is ignored. With `offsetMinutes`, a time with no zone, or one
+  // marked Z, UTC or GMT, is taken as UTC and moved by that fixed offset. A
+  // time that carries its own offset, like "+02:00", is turned into UTC first.
   // Accepts "2026-03-02 09:15", "2026-03-02T09:15:00Z", "3/2/2026 9:15 AM"
   // and "02.03.2026 09:15". Returns the parts as numbers, or null when the
   // text is not a date with a time.
-  var ISO_DATE = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})[T ,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2})?$/i;
+  var ISO_DATE = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})[T ,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?\s*(z|utc|gmt|[+-]\d{2}:?\d{2})?$/i;
   var LOCAL_DATE = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})[T ,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?$/i;
   var MAX_DATE_TEXT = 40;
-  function readDate(text, dayFirst) {
+  function readDate(text, dayFirst, offsetMinutes) {
     if (typeof text !== "string") return null;
     text = text.trim();
     if (text === "" || text.length > MAX_DATE_TEXT) return null;
@@ -374,32 +440,46 @@
     }
     if (hour > 23 || Number(parts[5]) > 59 || second > 59 || year < 1970 || year > 2200) return null;
     // Building the date and reading it back rejects days like February 30.
-    var date = new Date(Date.UTC(year, month - 1, day));
+    var date = new Date(Date.UTC(year, month - 1, day, hour, Number(parts[5]), second));
     if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    if (usableOffset(offsetMinutes)) {
+      var own = 0;
+      var zone = parts[8] || "";
+      if (zone[0] === "+" || zone[0] === "-") {
+        var digits = zone.replace(":", "");
+        var zoneHours = Number(digits.slice(1, 3));
+        var zoneMinutes = Number(digits.slice(3, 5));
+        if (zoneHours > 14 || zoneMinutes > 59) return null;
+        own = (zone[0] === "-" ? -1 : 1) * (zoneHours * 60 + zoneMinutes);
+      }
+      date = new Date(date.getTime() + (offsetMinutes - own) * 60000);
+      if (date.getUTCFullYear() < 1970 || date.getUTCFullYear() > 2200) return null;
+    }
     return {
-      year: year,
-      month: month,
-      day: day,
-      hour: hour,
-      minute: Number(parts[5]),
-      second: second,
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+      hour: date.getUTCHours(),
+      minute: date.getUTCMinutes(),
+      second: date.getUTCSeconds(),
       weekday: (date.getUTCDay() + 6) % 7,
-      dayNumber: date.getTime() / 86400000,
+      dayNumber: Math.floor(date.getTime() / 86400000),
     };
   }
 
   // The day of the week and the hour from a date and time. Returns
   // { day, hour } with day 0 for Monday, or null.
-  function parseWhen(text, dayFirst) {
-    var date = readDate(text, dayFirst);
+  function parseWhen(text, dayFirst, offsetMinutes) {
+    var date = readDate(text, dayFirst, offsetMinutes);
     return date ? { day: date.weekday, hour: date.hour } : null;
   }
 
   // A full timestamp, as minutes on one running clock, so that two of them
   // can be subtracted. Takes the same formats as parseWhen. `dayNumber` counts
   // whole days on the same clock, and `date` is the day as "2026-03-02".
-  function parseStamp(text, dayFirst) {
-    var date = readDate(text, dayFirst);
+  // `offsetMinutes` is the time zone setting, as in readDate().
+  function parseStamp(text, dayFirst, offsetMinutes) {
+    var date = readDate(text, dayFirst, offsetMinutes);
     if (!date) return null;
     function two(value) {
       return (value < 10 ? "0" : "") + value;
@@ -443,13 +523,14 @@
   // Minutes from one timestamp to a later one. With `hours`, only minutes
   // inside business hours are counted. Returns null when either cannot be
   // read or the hours are not usable, and a negative number when the second
-  // is before the first.
+  // is before the first. `offsetMinutes` is the time zone setting.
   function minutesBetween(from, to, options) {
     var dayFirst = !!(options && options.dayFirst);
     var hours = options && options.hours ? options.hours : null;
     if (hours && hoursProblem(hours)) return null;
-    var start = parseStamp(from, dayFirst);
-    var end = parseStamp(to, dayFirst);
+    var offset = options ? options.offsetMinutes : null;
+    var start = parseStamp(from, dayFirst, offset);
+    var end = parseStamp(to, dayFirst, offset);
     if (!start || !end) return null;
     if (end.minutes < start.minutes || !hours) return end.minutes - start.minutes;
     return workedUntil(end.minutes, hours) - workedUntil(start.minutes, hours);
@@ -460,9 +541,11 @@
   // counted as never answered, a date that cannot be read is counted in
   // badDates, and a response before the creation is counted in backwards.
   // `minutes` and `never` line up with the records. A lead with no usable
-  // response time has NaN in `minutes`.
+  // response time has NaN in `minutes`. `offsetMinutes` is the time zone
+  // setting, and business hours are then counted in that zone.
   function responseTimes(records, options) {
     var hours = options && options.hours ? options.hours : null;
+    var offset = options ? options.offsetMinutes : null;
     if (hours && hoursProblem(hours)) return { ok: false, message: hoursProblem(hours) };
     var dayFirst;
     if (options && typeof options.dayFirst === "boolean") dayFirst = options.dayFirst;
@@ -482,13 +565,13 @@
     records.forEach(function (record) {
       var value = NaN;
       var unanswered = false;
-      var start = parseStamp(record.created, dayFirst);
+      var start = parseStamp(record.created, dayFirst, offset);
       if (!start) badDates += 1;
       else if (typeof record.responded !== "string" || record.responded.trim() === "") {
         unanswered = true;
         neverAnswered += 1;
       } else {
-        var end = parseStamp(record.responded, dayFirst);
+        var end = parseStamp(record.responded, dayFirst, offset);
         if (!end) badDates += 1;
         else if (end.minutes < start.minutes) backwards += 1;
         else {
@@ -532,7 +615,8 @@
   // record is { when, minutes }. Records with no usable response time are
   // skipped. Records with a date that cannot be read are counted in badDates.
   // The slowest block is the day and four hour block with the highest median
-  // among blocks with at least `minLeads` leads.
+  // among blocks with at least `minLeads` leads. `offsetMinutes` is the time
+  // zone setting, so a lead lands in the hour it arrived in that zone.
   var DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   var BLOCK_HOURS = 4;
   var MIN_BLOCK_LEADS = 5;
@@ -546,6 +630,7 @@
               return record.when;
             }),
           );
+    var offset = options ? options.offsetMinutes : null;
     var lists = [];
     for (var i = 0; i < 7 * 24; i++) lists.push([]);
     var used = 0;
@@ -556,7 +641,7 @@
         skipped += 1;
         return;
       }
-      var when = parseWhen(record.when, dayFirst);
+      var when = parseWhen(record.when, dayFirst, offset);
       if (!when) {
         badDates += 1;
         return;
@@ -627,7 +712,8 @@
   // is how many times each weekday falls between those two dates, so a count
   // can be turned into leads per week. The span is not guessed: with no
   // readable date, or less than a full week, the result is not ok.
-  function arrivalSpan(texts, dayFirst) {
+  // `offsetMinutes` is the time zone setting.
+  function arrivalSpan(texts, dayFirst, offsetMinutes) {
     if (typeof dayFirst !== "boolean") dayFirst = detectDayFirst(texts);
     var counts = DAYS.map(function () {
       var row = [];
@@ -639,7 +725,7 @@
     var first = null;
     var last = null;
     for (var i = 0; i < texts.length; i++) {
-      var when = parseStamp(texts[i], dayFirst);
+      var when = parseStamp(texts[i], dayFirst, offsetMinutes);
       if (!when) {
         badDates += 1;
         continue;
@@ -819,6 +905,56 @@
     };
   }
 
+  // Rows for the CSV downloads: a header row, then one row for each line of
+  // the table. Figures are written as numbers and names as text. The CSV
+  // writer in csv.js makes any text that could run as a formula safe.
+  function rounded(value, places) {
+    var scale = Math.pow(10, places);
+    return Math.round(value * scale) / scale;
+  }
+
+  // The breakdown from groupBreakdown(). `columnName` is the header of the
+  // column the leads were grouped by.
+  function groupExport(split, columnName) {
+    var name = typeof columnName === "string" && columnName.trim() !== "" ? columnName : "Value";
+    var rows = [[name, "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]];
+    if (!split || !split.ok) return rows;
+    split.groups.forEach(function (group) {
+      rows.push([
+        String(group.label),
+        group.leads,
+        group.answered,
+        group.never,
+        group.median === null ? "" : rounded(group.median, 2),
+        group.withinTarget === null ? "" : rounded(group.withinTarget * 100, 1),
+      ]);
+    });
+    return rows;
+  }
+
+  // The buckets from responseBuckets().
+  function bucketExport(buckets) {
+    var rows = [["Answered in", "Leads", "Share (%)"]];
+    if (!buckets || !buckets.ok) return rows;
+    buckets.rows.forEach(function (row) {
+      rows.push([row.label, row.count, rounded(row.share * 100, 1)]);
+    });
+    return rows;
+  }
+
+  // The plan from staffingByBlock(), one row for each day and block. Hours
+  // run from 0 to 24.
+  function staffingExport(plan) {
+    var rows = [["Day", "Block start (hour)", "Block end (hour)", "Leads in the file", "Leads per hour", "Reps needed"]];
+    if (!plan || !plan.ok) return rows;
+    plan.blocks.forEach(function (blocks, day) {
+      blocks.forEach(function (block) {
+        rows.push([plan.days[day], block.startHour, block.endHour, block.leads, rounded(block.leadsPerHour, 2), block.reps]);
+      });
+    });
+    return rows;
+  }
+
   // "45 min", "1.7 hr", "2 days". Shared by the page, the chart, and the summary.
   function formatDuration(minutes) {
     function tidy(value) {
@@ -835,6 +971,13 @@
     blend: blend,
     segmentGaps: segmentGaps,
     responseStats: responseStats,
+    responseBuckets: responseBuckets,
+    groupExport: groupExport,
+    bucketExport: bucketExport,
+    staffingExport: staffingExport,
+    timeZones: timeZones,
+    readOffset: readOffset,
+    offsetLabel: offsetLabel,
     parseWhen: parseWhen,
     parseStamp: parseStamp,
     minutesBetween: minutesBetween,
