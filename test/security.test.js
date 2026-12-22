@@ -86,6 +86,9 @@ test("typing never changes the address, so inputs stay out of browser history", 
 function openPage() {
   const vm = require("node:vm");
   const made = [];
+  // Every file the page saves: its name, its text, and the link that saved it.
+  const downloads = [];
+  const blobs = new Map();
   class Node {
     constructor(tag) {
       this.tagName = tag;
@@ -128,6 +131,10 @@ function openPage() {
       (this.listeners[type] || []).forEach((handler) => handler(Object.assign({ stopPropagation() {}, preventDefault() {}, target: this }, event)));
     }
     select() {}
+    // A click on a download link saves the file it points at.
+    click() {
+      if (this.tagName === "a") downloads.push({ name: this.download, text: blobs.get(this.href), link: this });
+    }
   }
   const byId = {};
   const document = {
@@ -137,6 +144,12 @@ function openPage() {
       return byId[id];
     },
     createElement(tag) {
+      const node = new Node(String(tag).toLowerCase());
+      made.push(node);
+      return node;
+    },
+    createElementNS(space, tag) {
+      assert.equal(space, "http://www.w3.org/2000/svg");
       const node = new Node(String(tag).toLowerCase());
       made.push(node);
       return node;
@@ -163,7 +176,21 @@ function openPage() {
     addEventListener() {},
     SpeedToLead: require("../calc.js"),
     SpeedToLeadCsv: require("../csv.js"),
-    SpeedToLeadChart: { setCurrency() {}, draw() {} },
+    // A download is kept in memory here. Nothing is written to disk.
+    Blob: class {
+      constructor(parts, options) {
+        this.text = parts.join("");
+        this.type = options && options.type;
+      }
+    },
+    URL: {
+      createObjectURL(blob) {
+        const url = "blob:http://localhost/" + (blobs.size + 1);
+        blobs.set(url, blob.text);
+        return url;
+      },
+      revokeObjectURL() {},
+    },
     FileReader: class {
       readAsText(file) {
         this.result = file.text;
@@ -172,9 +199,15 @@ function openPage() {
     },
   };
   window.window = window;
-  vm.runInNewContext(read("app.js"), window);
+  // The real chart script draws the bucket bars. The line chart needs a real
+  // layout to measure, so it stays switched off here.
+  const context = vm.createContext(window);
+  vm.runInContext(read("chart.js"), context);
+  window.SpeedToLeadChart = { setCurrency() {}, draw() {}, drawBuckets: window.SpeedToLeadChart.drawBuckets };
+  vm.runInContext(read("app.js"), context);
   return {
     made,
+    downloads,
     get: (id) => document.getElementById(id),
     // Loads CSV text the way picking a file does.
     load(text) {
@@ -202,9 +235,17 @@ const hostile = [
 // Checks every element the script made: only harmless tags, and nothing from
 // the file in any attribute or property that a browser could act on.
 function assertOnlyPlainText(page, marker) {
-  const allowed = ["option", "tr", "th", "td", "span", "abbr", "li", "div", "input", "button", "textarea"];
+  const allowed = ["option", "tr", "th", "td", "span", "abbr", "li", "div", "input", "button", "textarea", "svg", "rect", "a"];
   for (const node of page.made) {
     assert.ok(allowed.includes(node.tagName), `the script made a <${node.tagName}>`);
+    // The only link the script makes is a download of a file it built itself, under a fixed name.
+    if (node.tagName === "a") {
+      assert.match(node.href, /^blob:/);
+      assert.match(node.download, /^[a-z-]+\.csv$/);
+      assert.equal(node.text, "");
+    }
+    // A bar is drawn from numbers only.
+    if (node.tagName === "rect") for (const key of ["x", "y", "width", "height"]) assert.match(node.attributes[key], /^\d+(\.\d+)?$/);
     const places = Object.values(node.attributes).concat(
       ["title", "className", "id", "href", "src", "type", "placeholder"].map((key) => (typeof node[key] === "string" ? node[key] : "")),
     );
@@ -456,4 +497,334 @@ test("a 200,000 row file with two timestamps stays responsive", () => {
   // Generous limits, so a slow test machine does not fail. A laptop takes well under a second for each.
   assert.ok(loadMs < 5000, `loading took ${loadMs} ms`);
   assert.ok(pickMs < 5000, `two changes of setting took ${pickMs} ms`);
+});
+
+// Time zone setting, response time buckets, and CSV downloads
+
+test("every control on the page has a label, and every button has words on it", () => {
+  const ids = [...html.matchAll(/<(?:input|select)\s+id="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.includes("real-zone"));
+  for (const id of ids) assert.ok(html.includes(`<label for="${id}">`), `${id} has no label`);
+  // Each input and select opens with its id, so the list above misses none.
+  assert.equal(ids.length, [...html.matchAll(/<(?:input|select)\b/g)].length);
+  const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
+  assert.equal(buttons.length, [...html.matchAll(/<button\b/g)].length);
+  for (const [tag, words] of buttons) {
+    assert.match(tag, /type="button"/);
+    assert.ok(words.trim().length > 3, `${tag} has no words`);
+  }
+  for (const id of ["real-buckets-save", "real-groups-save", "staff-hours-save"]) assert.match(html, new RegExp(`<button type="button" id="${id}" class="button"`));
+});
+
+test("the time zone help says it is a fixed offset that ignores daylight saving", () => {
+  const help = html.match(/<p class="help" id="real-zone-help">([\s\S]*?)<\/p>/)[1].replace(/\s+/g, " ");
+  assert.match(help, /This is a fixed offset\. It does not follow daylight saving changes\./);
+  assert.match(html, /<select id="real-zone" aria-describedby="real-zone-help">\s*<option value="written">As written in the file<\/option>\s*<\/select>/);
+});
+
+test("the time zone picker moves business hours, the grid, and staffing by hour", () => {
+  const page = openPage();
+  const zones = page.get("real-zone").children;
+  assert.equal(zones.length, 53);
+  for (const option of zones) {
+    assert.equal(option.tagName, "option");
+    assert.match(option.text, /^UTC[+-]\d\d:(00|30)$/);
+    assert.match(option.value, /^-?\d{1,3}$/);
+  }
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  const written = {
+    result: page.get("real-result").textContent,
+    peak: page.get("staff-hours-peak").textContent,
+    slowest: page.get("real-heat-slowest").textContent,
+    grid: page.get("real-heat-rows").textContent,
+    staff: page.get("staff-hours-rows").textContent,
+    buckets: page.get("real-buckets").textContent,
+  };
+  assert.match(written.result, /Median 29 min/);
+  assert.match(written.peak, /Friday, 8 am to 12 pm/);
+  assert.doesNotMatch(written.result + page.get("staff-hours-note").textContent + page.get("real-heat-note").textContent, /UTC/);
+
+  page.pick("real-zone", "-300");
+  assert.match(page.get("real-result").textContent, /Times were moved to UTC-05:00, a fixed offset that does not follow daylight saving changes\./);
+  assert.doesNotMatch(page.get("real-result").textContent, /Median 29 min/);
+  // The same leads, five hours earlier on the clock.
+  assert.match(page.get("staff-hours-peak").textContent, /Friday, 4 am to 8 am/);
+  assert.match(page.get("staff-hours-note").textContent, /from 2026-03-01 to 2026-03-29/);
+  assert.match(page.get("staff-hours-note").textContent, /Times were moved to UTC-05:00/);
+  assert.match(page.get("real-heat-note").textContent, /Times were moved to UTC-05:00/);
+  assert.notEqual(page.get("real-heat-rows").textContent, written.grid);
+  assert.notEqual(page.get("staff-hours-rows").textContent, written.staff);
+  assert.notEqual(page.get("real-buckets").textContent, written.buckets);
+  // No lead is lost or gained by the move.
+  assert.match(page.get("real-result").textContent, /^Made-up sample\. 359 response times/);
+  assert.match(page.get("staff-hours-note").textContent, /364 leads were counted/);
+
+  // With every hour counted, the response times do not depend on the zone.
+  page.pick("real-hours", "all");
+  const moved = page.get("real-buckets").textContent;
+  page.pick("real-zone", "written");
+  assert.equal(page.get("real-buckets").textContent, moved);
+
+  // Back to "as written", and anything that is not on the list, gives the first result again.
+  page.pick("real-hours", "business");
+  for (const value of ["written", "<script>", "15", "99999", "-0", "", "javascript:alert(1)", "__proto__"]) {
+    page.pick("real-zone", "-300");
+    page.pick("real-zone", value);
+    assert.equal(page.get("real-result").textContent, written.result, `${value} should mean as written`);
+    assert.equal(page.get("staff-hours-peak").textContent, written.peak);
+    assert.equal(page.get("real-heat-slowest").textContent, written.slowest);
+    assert.equal(page.get("real-heat-rows").textContent, written.grid);
+  }
+  // One column of response times: the arrival column moves too.
+  page.pick("real-mode", "column");
+  const columnGrid = page.get("real-heat-rows").textContent;
+  page.pick("real-zone", "330");
+  assert.notEqual(page.get("real-heat-rows").textContent, columnGrid);
+  assert.match(page.get("staff-hours-peak").textContent, /Thursday, 4 pm to 8 pm/);
+  assertOnlyPlainText(page);
+});
+
+test("the buckets show as a table and as bars, with never answered leads when two timestamps are used", () => {
+  const page = openPage();
+  // The buckets sit inside the file tools, which index.html keeps hidden until a file is loaded.
+  assert.match(html, /<div id="real-tools" hidden>[\s\S]*<div id="real-buckets-box">[\s\S]*<p id="real-result"/);
+  page.get("real-sample").fire("click");
+  assert.equal(page.get("real-buckets-box").hidden, false);
+  const table = () => page.get("real-buckets").children.map((row) => row.children.map((cell) => cell.text));
+  // One column of response times: six buckets, and no never answered row.
+  let rows = table();
+  assert.deepEqual(rows.map((row) => row[0]), ["5 min or less", "5 to 30 min", "30 to 60 min", "1 to 4 hr", "4 to 24 hr", "Over 24 hr"]);
+  assert.equal(rows.reduce((sum, row) => sum + Number(row[1]), 0), 361);
+  assert.match(page.get("real-buckets-note").textContent, /^Each share is of the 361 leads counted, every lead with a response time\./);
+
+  page.pick("real-mode", "stamps");
+  rows = table();
+  assert.equal(rows.length, 7);
+  assert.deepEqual(rows[6], ["Never answered", "4", "1.1%"]);
+  assert.equal(rows.reduce((sum, row) => sum + Number(row[1]), 0), 363);
+  assert.match(page.get("real-buckets-note").textContent, /^Each share is of the 363 leads counted: 359 answered and 4 never answered\./);
+  for (const row of rows) assert.match(row[2], /^\d+(\.\d)?%$/);
+  for (const row of page.get("real-buckets").children) assert.equal(row.children[0].tagName, "th");
+
+  // The bars: one line for each row of the table, the same words, and a length that is only a number.
+  const chart = page.get("real-bucket-chart");
+  assert.match(html, /<div id="real-bucket-chart" class="bucket-chart" role="img"><\/div>/);
+  assert.equal(chart.children.length, 7);
+  const label = chart.attributes["aria-label"];
+  assert.match(label, /^Bar chart of leads by response time\. 5 min or less: \d+ leads, [\d.]+%\./);
+  assert.match(label, /Never answered: 4 leads, 1\.1%\. The table above has the same figures\.$/);
+  chart.children.forEach((line, index) => {
+    const [name, bar, value] = line.children;
+    assert.equal(name.text, rows[index][0]);
+    assert.equal(value.text, rows[index][2]);
+    assert.equal(bar.tagName, "svg");
+    assert.equal(bar.attributes["aria-hidden"], "true");
+    assert.equal(bar.attributes.viewBox, "0 0 100 10");
+    const [track, fill] = bar.children;
+    assert.equal(track.attributes.width, "100");
+    const width = Number(fill.attributes.width);
+    assert.ok(width >= 0 && width <= 100);
+    // A bucket with leads always shows something, and an empty one shows nothing.
+    assert.equal(width > 0, Number(rows[index][1]) > 0);
+    assert.equal(fill.attributes.class, index === 6 ? "bucket-fill bucket-fill-never" : "bucket-fill");
+    for (const node of [line, name, bar, track, fill, value]) assert.equal(node.attributes.style, undefined);
+  });
+  // The largest bucket fills the bar.
+  const largest = rows.reduce((best, row) => Math.max(best, Number(row[1])), 0);
+  const full = chart.children.filter((line) => line.children[1].children[1].attributes.width === "100");
+  assert.equal(full.length, 1);
+  assert.equal(full[0].children[0].text, rows.find((row) => Number(row[1]) === largest)[0]);
+
+  // Settings that give no response times hide the table, the bars, and the download.
+  page.pick("real-responded", page.get("real-created").value);
+  assert.equal(page.get("real-buckets-box").hidden, true);
+  assert.equal(page.get("real-buckets").children.length, 0);
+  assertOnlyPlainText(page);
+});
+
+test("a file where nobody was answered still shows its never answered leads", () => {
+  const page = openPage();
+  page.load("created_at,first_response_at\n2026-03-02 09:00,\n2026-03-03 09:00,\n2026-03-04 09:00,\n");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-buckets-box").hidden, false);
+  const rows = page.get("real-buckets").children.map((row) => row.children.map((cell) => cell.text));
+  assert.deepEqual(rows[6], ["Never answered", "3", "100%"]);
+  assert.deepEqual(rows[0], ["5 min or less", "0", "0%"]);
+  assert.equal(page.get("real-apply").disabled, true);
+});
+
+test("the bar drawing takes its length from a number and its words as plain text", () => {
+  const page = openPage();
+  const vm = require("node:vm");
+  const made = [];
+  const node = (tag) => {
+    const item = { tagName: tag, attributes: {}, children: [], text: "", className: "" };
+    item.setAttribute = (name, value) => (item.attributes[name] = String(value));
+    item.appendChild = (child) => item.children.push(child);
+    Object.defineProperty(item, "textContent", { set: (value) => ((item.children = []), (item.text = String(value))) });
+    made.push(item);
+    return item;
+  };
+  const context = { document: { createElement: node, createElementNS: (space, tag) => node(tag) }, Intl };
+  vm.runInNewContext(read("chart.js"), context);
+  const box = node("div");
+  const rows = hostile.map((text, index) => ({ label: text, value: text, share: [0.5, -3, 99, NaN, "0.25<b>", Infinity, 0.004][index], never: index === 1 }));
+  context.SpeedToLeadChart.drawBuckets(box, rows, hostile.join(" "));
+  assert.equal(box.children.length, hostile.length);
+  const widths = box.children.map((line) => line.children[1].children[1].attributes.width);
+  assert.deepEqual(widths, ["50", "0", "100", "0", "0", "0", "1"]);
+  for (const item of made) {
+    assert.ok(["div", "span", "svg", "rect"].includes(item.tagName));
+    // Hostile words are only ever text, or the label a screen reader speaks.
+    for (const [name, value] of Object.entries(item.attributes)) if (name !== "aria-label") assert.doesNotMatch(value, /[<>]|javascript:|=HYPERLINK/);
+    assert.doesNotMatch(item.className, /[<>]/);
+  }
+  assert.equal(box.children[0].children[0].text, hostile[0]);
+  assert.equal(box.children[0].children[0].children.length, 0);
+  assert.ok(page.made.length > 0);
+});
+
+test("the three downloads are built by the page, under fixed names, from what the tables show", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  // Nothing to save before a file is loaded.
+  for (const id of ["real-buckets-save", "real-groups-save", "staff-hours-save"]) page.get(id).fire("click");
+  assert.equal(page.downloads.length, 0);
+  assert.equal(page.get("staff-hours-save").disabled, true);
+
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 4);
+  assert.equal(page.get("staff-hours-save").disabled, false);
+  assert.equal(page.get("real-groups-save").disabled, false);
+  page.get("real-buckets-save").fire("click");
+  page.get("real-groups-save").fire("click");
+  page.get("staff-hours-save").fire("click");
+  assert.deepEqual(page.downloads.map((file) => file.name), ["response-time-buckets.csv", "response-time-by-group.csv", "staffing-by-hour.csv"]);
+  for (const file of page.downloads) {
+    assert.match(file.link.href, /^blob:/);
+    assert.equal(file.text.charCodeAt(0), 0xfeff);
+    assert.equal(parse(file.text).ok, true);
+  }
+  assert.equal(page.get("real-buckets-save-status").textContent, "Saved response-time-buckets.csv with 7 rows.");
+  assert.equal(page.get("real-groups-save-status").textContent, "Saved response-time-by-group.csv with 5 rows.");
+  assert.equal(page.get("staff-hours-save-status").textContent, "Saved staffing-by-hour.csv with 42 rows.");
+
+  // Each file holds the figures its table shows.
+  const buckets = parse(page.downloads[0].text);
+  assert.deepEqual(buckets.headers, ["Answered in", "Leads", "Share (%)"]);
+  page.get("real-buckets").children.forEach((row, index) => {
+    assert.equal(buckets.rows[index][0], row.children[0].text);
+    assert.equal(buckets.rows[index][1], row.children[1].text);
+    assert.equal(buckets.rows[index][2] + "%", row.children[2].text);
+  });
+  const groups = parse(page.downloads[1].text);
+  assert.deepEqual(groups.headers, ["owner", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]);
+  page.get("real-groups-rows").children.forEach((row, index) => {
+    assert.equal(groups.rows[index][0], row.children[0].text);
+    assert.equal(groups.rows[index][1], row.children[1].text);
+    assert.equal(groups.rows[index][3], row.children[4].text);
+  });
+  const staff = parse(page.downloads[2].text);
+  const shown = page.get("staff-hours-rows").children.flatMap((row) => row.children.slice(1).map((cell) => cell.children[0].text));
+  assert.deepEqual(staff.rows.map((row) => row[5]), shown);
+  assert.deepEqual(staff.rows[0].slice(0, 3), ["Monday", "0", "4"]);
+
+  // A saved line is cleared when the table changes, and a table that is not shown cannot be saved.
+  page.pick("real-group", -1);
+  assert.equal(page.get("real-groups-save-status").textContent, "");
+  page.get("real-groups-save").fire("click");
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  assert.equal(page.get("staff-hours-save").disabled, true);
+  page.get("staff-hours-save").fire("click");
+  assert.equal(page.downloads.length, 3);
+  assertOnlyPlainText(page);
+});
+
+test("a download keeps hostile and formula-like file text as plain text", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  const formulas = hostile.concat(["+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "=cmd|' /C calc'!A0"]);
+  const rows = [["=owner" + hostile[0], "created_at", "first_response_at"]];
+  for (let day = 2; day <= 15; day++) rows.push(["ok", `2026-03-${String(day).padStart(2, "0")} 10:00`, `2026-03-${String(day).padStart(2, "0")} 10:30`]);
+  formulas.forEach((text, index) => rows.push([text, "2026-03-02 09:00", "2026-03-02 09:3" + (index % 10)]));
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 0);
+  page.get("real-groups-save").fire("click");
+  page.get("real-buckets-save").fire("click");
+  page.get("staff-hours-save").fire("click");
+  assert.equal(page.downloads.length, 3);
+  for (const file of page.downloads) {
+    // The name is one of three fixed names, whatever the file's columns are called.
+    assert.match(file.name, /^(response-time-by-group|response-time-buckets|staffing-by-hour)\.csv$/);
+    const back = parse(file.text);
+    assert.equal(back.ok, true);
+    for (const row of [back.headers].concat(back.rows)) {
+      for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/, `${JSON.stringify(cell)} could run as a formula`);
+    }
+  }
+  const groups = parse(page.downloads[0].text);
+  assert.equal(groups.headers[0], "'=owner" + hostile[0]);
+  const names = groups.rows.map((row) => row[0]);
+  assert.equal(names.length, formulas.length + 1);
+  assert.ok(names.includes("'=HYPERLINK(\"http://example.invalid\")"));
+  assert.ok(names.includes("'+1+1"));
+  assert.ok(names.includes("'@SUM(A1)"));
+  assert.ok(names.includes("'=cmd|' /C calc'!A0"));
+  assert.ok(names.includes("__proto__"));
+  // Only the breakdown holds text from the file. The other two are the page's own words and numbers.
+  for (const file of page.downloads.slice(1)) for (const text of formulas.concat(["owner"])) assert.ok(!file.text.includes(text));
+  assertOnlyPlainText(page, "MARK");
+  assert.equal({}.polluted, undefined);
+});
+
+test("every download goes through the safe CSV writer and one save function", () => {
+  const app = read("app.js");
+  const blobs = [...app.matchAll(/new Blob\(([^\n]*)/g)].map((m) => m[1]);
+  assert.equal(blobs.length, 1);
+  assert.match(blobs[0], /SpeedToLeadCsv\.serialize\(rows\)/);
+  assert.equal([...app.matchAll(/\.download = /g)].length, 1);
+  assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
+  assert.match(app, /revokeObjectURL\(url\)/);
+  // The three calls, each with a fixed file name.
+  const saves = [...app.matchAll(/saveCsv\((?!rows, fileName)[^\n]*?, "([^"]+)", "[a-z-]+"\);/g)].map((m) => m[1]);
+  assert.deepEqual(saves, ["response-time-buckets.csv", "response-time-by-group.csv", "staffing-by-hour.csv"]);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+  assert.doesNotMatch(app, /data:text|encodeURIComponent/);
+  for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|showSaveFilePicker/, `${name} opens a window or talks to one`);
+});
+
+test("the full breakdown of a 200,000 row file downloads quickly", () => {
+  const page = openPage();
+  page.load(bigFile());
+  page.pick("real-mode", "stamps");
+  page.pick("real-zone", "-480");
+  page.pick("real-group", 0);
+  const start = Date.now();
+  page.get("real-groups-save").fire("click");
+  page.get("real-buckets-save").fire("click");
+  page.get("staff-hours-save").fire("click");
+  const saveMs = Date.now() - start;
+  // The page shows 20 rows. The file has every value.
+  assert.equal(page.get("real-groups-rows").children.length, 20);
+  assert.equal(page.downloads[0].text.split("\r\n").length, 200001);
+  assert.match(page.get("real-groups-note").textContent, /The download has every value\./);
+  assert.match(page.get("real-groups-save-status").textContent, /with 200,000 rows\./);
+  assert.ok(saveMs < 5000, `three downloads took ${saveMs} ms`);
+});
+
+test("no file in the project has a long dash, and the styles for the new parts set no fixed pixel widths", () => {
+  for (const name of scripts.concat(["index.html", "style.css", "README.md", "SECURITY.md", "test/calc.test.js", "test/csv.test.js", "test/security.test.js"])) {
+    assert.ok(!read(name).includes(String.fromCharCode(0x2014)), `${name} has a long dash`);
+  }
+  const css = read("style.css");
+  const part = css.slice(css.indexOf("/* Response time buckets"), css.indexOf("/* Breakdown by rep or source"));
+  assert.ok(part.length > 0);
+  assert.match(part, /\.bucket-row\s*\{[^}]*grid-template-columns: [^;]*minmax\(/);
+  assert.match(part, /\.downloads\s*\{[^}]*flex-wrap: wrap/);
+  assert.doesNotMatch(part, /\d{3,}px|min-width/);
 });

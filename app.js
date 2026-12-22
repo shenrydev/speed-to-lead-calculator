@@ -480,11 +480,15 @@
   // the creation dates in the loaded file. `realSpan` is set when a file is
   // read, so typing in the form does not read the file again.
   var realSpan = null;
+  var lastStaffPlan = null;
   function renderStaffHours() {
     var note = byId("staff-hours-note");
     var peakLine = byId("staff-hours-peak");
     byId("staff-hours-wrap").hidden = true;
     peakLine.hidden = true;
+    lastStaffPlan = null;
+    byId("staff-hours-save").disabled = true;
+    byId("staff-hours-save-status").textContent = "";
     if (!realSpan) {
       note.textContent =
         "To see the reps needed in each four hour block of each day, load a CSV under \"Use real response times from a CSV\" " +
@@ -511,6 +515,8 @@
       note.textContent = plan.message;
       return;
     }
+    lastStaffPlan = plan;
+    byId("staff-hours-save").disabled = false;
     function people(reps) {
       return count.format(reps) + (reps === 1 ? " rep" : " reps");
     }
@@ -565,6 +571,7 @@
       count.format(realSpan.days) + " days, taken as " + weeks + (weeks === "1" ? " week" : " weeks") + ". " +
       leadWord(realSpan.used, true) + " counted, answered or not." +
       (realSpan.badDates > 0 ? " " + leadWord(realSpan.badDates, true) + " left off because the creation date could not be read." : "") +
+      zoneNote() +
       " Each block's leads are divided by the number of times that weekday falls in those dates, then by its four hours, to get " +
       "leads an hour. Each cell is the fewest reps that answer " + percent(numberFrom("staffShare")) + " of that block's leads within " +
       duration(lastInput.targetMinutes) + " at " + handle + " min per lead. A block with no leads shows 0. When blocks tie, the one " +
@@ -713,6 +720,9 @@
   // The day by hour grid. Every cell carries its figure as text, so the
   // shading is never the only way to read it.
   function renderHeat(values, column, dayFirst) {
+    var options = { offsetMinutes: realZone };
+    // With two timestamps, both columns settle the date order together.
+    if (typeof dayFirst === "boolean") options.dayFirst = dayFirst;
     var note = byId("real-heat-note");
     byId("real-heat").hidden = true;
     note.hidden = true;
@@ -722,8 +732,7 @@
       realFile.rows.map(function (row, index) {
         return { when: String(row[column] === undefined ? "" : row[column]), minutes: values[index] };
       }),
-      // With two timestamps, both columns settle the date order together.
-      typeof dayFirst === "boolean" ? { dayFirst: dayFirst } : undefined,
+      options,
     );
     note.hidden = false;
     if (!grid.ok) {
@@ -736,7 +745,8 @@
         ? " " + count.format(grid.badDates) + (grid.badDates === 1 ? " lead was" : " leads were") +
           " left off because the arrival date could not be read."
         : "") +
-      (grid.dayFirst ? " Dates were read as day first." : "");
+      (grid.dayFirst ? " Dates were read as day first." : "") +
+      zoneNote();
     var slowest = grid.slowest;
     byId("real-heat-slowest").textContent = slowest
       ? "Slowest block with at least " + grid.minLeads + " leads: " + slowest.dayName + ", " + hourName(slowest.startHour) + " to " +
@@ -816,6 +826,21 @@
     byId("real-close").value = "17";
   })();
 
+  // The time zone picker. A fixed list of offsets, built once.
+  window.SpeedToLead.timeZones().forEach(function (zone) {
+    var option = make("option", "", zone.label);
+    option.value = String(zone.minutes);
+    byId("real-zone").appendChild(option);
+  });
+
+  // The time zone setting: a fixed offset in minutes, or null for "as written".
+  var realZone = null;
+  function zoneNote() {
+    return realZone === null
+      ? ""
+      : " Times were moved to " + window.SpeedToLead.offsetLabel(realZone) + ", a fixed offset that does not follow daylight saving changes.";
+  }
+
   function cellText(row, column) {
     return String(row[column] === undefined ? "" : row[column]);
   }
@@ -861,7 +886,9 @@
       realFile.rows.map(function (row) {
         return { created: cellText(row, created), responded: cellText(row, responded) };
       }),
-      business ? { hours: { start: open, end: close, weekdaysOnly: weekdays } } : undefined,
+      business
+        ? { hours: { start: open, end: close, weekdaysOnly: weekdays }, offsetMinutes: realZone }
+        : { offsetMinutes: realZone },
     );
     if (!times.ok) return { message: times.message };
     times.whenColumn = created;
@@ -873,31 +900,37 @@
   function stampNote(times) {
     return (
       (times.neverAnswered > 0
-        ? " " + leadWord(times.neverAnswered, true) + " never answered: the first response is blank. They are not in the figures below."
+        ? " " + leadWord(times.neverAnswered, true) + " never answered: the first response is blank. They have their own row in the table above and are not in the figures below."
         : "") +
       (times.badDates > 0 ? " " + leadWord(times.badDates, true) + " left out because a date could not be read." : "") +
       (times.backwards > 0
         ? " " + leadWord(times.backwards, true) + " left out because the first response is before the creation."
         : "") +
       (times.dayFirst ? " Dates were read as day first." : "") +
-      (times.business ? " Only business hours are counted." : "")
+      (times.business ? " Only business hours are counted." : "") +
+      zoneNote()
     );
   }
 
   // The breakdown by rep or source. A value from the file is only ever placed
   // in a cell as plain text.
+  var lastGroups = null;
+  function groupRecords(read, column) {
+    return realFile.rows.map(function (row, index) {
+      return { group: cellText(row, column), minutes: read.minutes[index], never: read.never[index] };
+    });
+  }
+
   function renderGroups(read, stamps) {
     var column = Number(byId("real-group").value);
     var box = byId("real-groups");
     box.hidden = true;
+    lastGroups = null;
+    byId("real-groups-save").disabled = true;
+    byId("real-groups-save-status").textContent = "";
     if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length)) return;
     var target = numberFrom("targetMinutes");
-    var split = window.SpeedToLead.groupBreakdown(
-      realFile.rows.map(function (row, index) {
-        return { group: cellText(row, column), minutes: read.minutes[index], never: read.never[index] };
-      }),
-      { targetMinutes: target },
-    );
+    var split = window.SpeedToLead.groupBreakdown(groupRecords(read, column), { targetMinutes: target });
     var note = byId("real-groups-note");
     var body = byId("real-groups-rows");
     body.textContent = "";
@@ -909,6 +942,8 @@
       note.textContent = split.message;
       return;
     }
+    lastGroups = { read: read, column: column, target: target };
+    byId("real-groups-save").disabled = false;
     split.groups.forEach(function (group) {
       addRow(body, [
         group.label,
@@ -923,7 +958,7 @@
       (split.rest.groups > 0
         ? " The " + count.format(split.groups.length) + " slowest are shown. " + count.format(split.rest.groups) +
           (split.rest.groups === 1 ? " more value" : " more values") + " with " + leadWord(split.rest.leads) +
-          (split.rest.groups === 1 ? " is" : " are") + " not shown."
+          (split.rest.groups === 1 ? " is" : " are") + " not shown. The download has every value."
         : "") +
       " Values that differ only in capital letters or outer spaces are counted together." +
       (isFinite(target)
@@ -937,6 +972,39 @@
         : "");
   }
 
+  // Leads in each response time bucket, as a table and as bars. `never` is
+  // the number of leads never answered, or null when that is not known.
+  var lastBuckets = null;
+  function renderBuckets(values, never) {
+    lastBuckets = null;
+    var body = byId("real-buckets");
+    body.textContent = "";
+    byId("real-buckets-save-status").textContent = "";
+    var buckets = values ? window.SpeedToLead.responseBuckets(values, never) : { ok: false };
+    byId("real-buckets-box").hidden = !buckets.ok;
+    if (!buckets.ok) return;
+    lastBuckets = buckets;
+    var said = [];
+    var bars = buckets.rows.map(function (row) {
+      var portion = percent(row.share * 100);
+      addRow(body, [row.label, count.format(row.count), portion]);
+      said.push(row.label + ": " + leadWord(row.count) + ", " + portion);
+      return { label: row.label, value: portion, share: row.count / buckets.largest, never: row.key === "never" };
+    });
+    window.SpeedToLeadChart.drawBuckets(
+      byId("real-bucket-chart"),
+      bars,
+      "Bar chart of leads by response time. " + said.join(". ") + ". The table above has the same figures.",
+    );
+    byId("real-buckets-note").textContent =
+      "Each share is of the " + leadWord(buckets.total) + " counted" +
+      (buckets.never === null
+        ? ", every lead with a response time."
+        : ": " + count.format(buckets.answered) + " answered and " + count.format(buckets.never) + " never answered.") +
+      " Each bucket includes its upper limit, so a lead answered in exactly 5 minutes is in the first one. " +
+      "The bars are scaled to the largest bucket and only repeat the table.";
+  }
+
   // Real response times from a file. The file is read here and goes nowhere.
   var realFile = null;
   var realStats = null;
@@ -948,9 +1016,11 @@
     byId("real-column-fields").hidden = stamps;
     byId("real-stamp-fields").hidden = !stamps;
     realSpan = null;
+    realZone = window.SpeedToLead.readOffset(String(byId("real-zone").value));
     if (!realFile) {
       renderHeat([], -1);
       renderGroups(null);
+      renderBuckets(null);
       renderStaffHours();
       return;
     }
@@ -963,32 +1033,28 @@
           return cellText(row, arrived);
         }),
         stamps && typeof read.dayFirst === "boolean" ? read.dayFirst : undefined,
+        realZone,
       );
     renderStaffHours();
-    var body = byId("real-buckets");
-    body.textContent = "";
     if (read.message) {
       renderHeat([], -1);
       renderGroups(null);
-      byId("real-table").hidden = true;
+      renderBuckets(null);
       byId("real-result").textContent = read.message;
       return;
     }
     var values = read.minutes;
     renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined);
     renderGroups(read, stamps);
+    renderBuckets(values, stamps ? read.neverAnswered : null);
     var target = numberFrom("targetMinutes");
     var stats = window.SpeedToLead.responseStats(values, target, numberFrom("decay"));
-    byId("real-table").hidden = !stats.ok;
     if (!stats.ok) {
       byId("real-result").textContent = stamps
         ? "No response times could be worked out from those two columns." + stampNote(read)
         : stats.message;
       return;
     }
-    stats.buckets.forEach(function (bucket) {
-      addRow(body, [bucket.label, count.format(bucket.count), percent((bucket.count / stats.count) * 100)]);
-    });
     realStats = stats;
     byId("real-apply").disabled = false;
     byId("real-result").textContent =
@@ -1150,6 +1216,47 @@
     byId("currentMinutes").value = String(Math.round(realStats.effectiveMinutes * 10) / 10);
     byId("breakdown").value = "none";
     render();
+  });
+
+  // Every download is built in the browser, written by the CSV writer that
+  // makes formula-like cells safe, and saved straight to the device. The file
+  // name is always one of the fixed names below, never text from a file.
+  function saveCsv(rows, fileName, statusId) {
+    var status = byId(statusId);
+    try {
+      var blob = new Blob(["\ufeff" + window.SpeedToLeadCsv.serialize(rows)], { type: "text/csv;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var link = make("a", "offscreen");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 1000);
+      status.textContent = "Saved " + fileName + " with " + count.format(rows.length - 1) + (rows.length === 2 ? " row." : " rows.");
+    } catch (error) {
+      status.textContent = "The download did not work in this browser.";
+    }
+  }
+  byId("real-buckets-save").addEventListener("click", function () {
+    if (!lastBuckets) return;
+    saveCsv(window.SpeedToLead.bucketExport(lastBuckets), "response-time-buckets.csv", "real-buckets-save-status");
+  });
+  byId("real-groups-save").addEventListener("click", function () {
+    if (!lastGroups || !realFile) return;
+    // The page shows the slowest 20 values. The file has them all.
+    var split = window.SpeedToLead.groupBreakdown(groupRecords(lastGroups.read, lastGroups.column), {
+      targetMinutes: lastGroups.target,
+      limit: MAX_ROWS,
+    });
+    if (!split.ok) return;
+    saveCsv(window.SpeedToLead.groupExport(split, realFile.headers[lastGroups.column]), "response-time-by-group.csv", "real-groups-save-status");
+  });
+  byId("staff-hours-save").addEventListener("click", function () {
+    if (!lastStaffPlan) return;
+    saveCsv(window.SpeedToLead.staffingExport(lastStaffPlan), "staffing-by-hour.csv", "staff-hours-save-status");
   });
 
   // "Work it out from your own data": derive the decay figure from two lead groups.

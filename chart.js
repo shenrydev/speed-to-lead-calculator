@@ -1,5 +1,5 @@
-// Draws monthly revenue against response time as an SVG line chart.
-// No library. Colors come from classes in style.css.
+// Draws monthly revenue against response time as an SVG line chart, and the
+// response time buckets as bars. No library. Colors come from classes in style.css.
 (function (root) {
   "use strict";
 
@@ -144,5 +144,46 @@
     container.appendChild(svg);
   }
 
-  root.SpeedToLeadChart = { draw: draw, setCurrency: setCurrency };
+  // A bar for each response time bucket. Each row is { label, value, share,
+  // never }: the bucket's name, the text shown beside its bar, its length from
+  // 0 to 1, and whether it is the "never answered" row. The container is one
+  // image to a screen reader, and `summary` says what the bars show. Every
+  // length is a number set as an SVG attribute, never a style.
+  var BAR_WIDTH = 100;
+  var BAR_HEIGHT = 10;
+  function drawBuckets(container, rows, summary) {
+    container.textContent = "";
+    container.setAttribute("aria-label", summary);
+    rows.forEach(function (row) {
+      var line = document.createElement("div");
+      line.className = "bucket-row";
+      var name = document.createElement("span");
+      name.className = "bucket-name";
+      name.textContent = row.label;
+      var length = Number(row.share);
+      length = isFinite(length) ? Math.min(Math.max(length, 0), 1) * BAR_WIDTH : 0;
+      // A bucket with any leads always shows a sliver.
+      if (length > 0 && length < 1) length = 1;
+      var bar = el("svg", {
+        class: "bucket-bar",
+        viewBox: "0 0 " + BAR_WIDTH + " " + BAR_HEIGHT,
+        preserveAspectRatio: "none",
+        "aria-hidden": "true",
+        focusable: "false",
+      });
+      bar.appendChild(el("rect", { class: "bucket-track", x: 0, y: 0, width: BAR_WIDTH, height: BAR_HEIGHT }));
+      bar.appendChild(
+        el("rect", { class: row.never ? "bucket-fill bucket-fill-never" : "bucket-fill", x: 0, y: 0, width: Math.round(length * 10) / 10, height: BAR_HEIGHT }),
+      );
+      var value = document.createElement("span");
+      value.className = "bucket-value";
+      value.textContent = row.value;
+      line.appendChild(name);
+      line.appendChild(bar);
+      line.appendChild(value);
+      container.appendChild(line);
+    });
+  }
+
+  root.SpeedToLeadChart = { draw: draw, drawBuckets: drawBuckets, setCurrency: setCurrency };
 })(typeof globalThis !== "undefined" ? globalThis : this);

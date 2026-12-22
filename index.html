@@ -171,7 +171,7 @@
                   </div>
                   <p class="help" id="real-stamp-help">
                     The response time is the first response minus the creation, with both read as
-                    written. A blank first response counts as never answered. A row where a date
+                    written unless you pick a time zone below. A blank first response counts as never answered. A row where a date
                     cannot be read, or the response is before the creation, is left out and counted.
                   </p>
                   <div class="field">
@@ -203,6 +203,20 @@
                   <p class="help" id="real-hours-help" aria-live="polite"></p>
                 </div>
                 <div class="field">
+                  <label for="real-zone">Time zone for dates</label>
+                  <select id="real-zone" aria-describedby="real-zone-help">
+                    <option value="written">As written in the file</option>
+                  </select>
+                  <p class="help" id="real-zone-help">
+                    "As written" uses every date and time exactly as the file has it. If the file
+                    is in UTC and your team is not, pick your offset. A time with no zone, or one
+                    marked Z, UTC or GMT, is then moved by that amount, and a time that carries its
+                    own offset, like +02:00, is converted first. Business hours, the day by hour
+                    grid and staffing by hour all use the moved time. This is a fixed offset. It
+                    does not follow daylight saving changes.
+                  </p>
+                </div>
+                <div class="field">
                   <label for="real-group">Group by column (optional)</label>
                   <select id="real-group" aria-describedby="real-group-help"></select>
                   <p class="help" id="real-group-help">
@@ -219,18 +233,27 @@
                 </div>
                 <p class="help" id="real-when-help">
                   Pick a column with a date and a time to see which days and hours are slowest. The
-                  hour is used as written in the file. No time zone change is applied.
+                  hour is used as written in the file, unless you pick a time zone above.
                 </p>
-                <table id="real-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Answered in</th>
-                      <th scope="col">Leads</th>
-                      <th scope="col">Share</th>
-                    </tr>
-                  </thead>
-                  <tbody id="real-buckets"></tbody>
-                </table>
+                <div id="real-buckets-box">
+                  <h3 id="real-buckets-title">Leads by response time</h3>
+                  <table id="real-table" aria-labelledby="real-buckets-title" aria-describedby="real-buckets-note">
+                    <thead>
+                      <tr>
+                        <th scope="col">Answered in</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Share</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-buckets"></tbody>
+                  </table>
+                  <div id="real-bucket-chart" class="bucket-chart" role="img"></div>
+                  <p class="help" id="real-buckets-note"></p>
+                  <div class="downloads">
+                    <button type="button" id="real-buckets-save" class="button">Download buckets as CSV</button>
+                    <span id="real-buckets-save-status" class="help" role="status"></span>
+                  </div>
+                </div>
               </div>
               <p id="real-result" class="help" aria-live="polite"></p>
               <button type="button" id="real-apply" class="button" disabled>Use as today's response time</button>
@@ -251,6 +274,10 @@
                   </table>
                 </div>
                 <p class="help" id="real-groups-note" aria-live="polite"></p>
+                <div class="downloads">
+                  <button type="button" id="real-groups-save" class="button">Download breakdown as CSV</button>
+                  <span id="real-groups-save-status" class="help" role="status"></span>
+                </div>
               </div>
               <div id="real-heat" hidden>
                 <h3 id="real-heat-title">Median response time by day and hour</h3>
@@ -529,6 +556,10 @@
               </table>
             </div>
             <p class="help" id="staff-hours-note" aria-live="polite"></p>
+            <div class="downloads no-print">
+              <button type="button" id="staff-hours-save" class="button" disabled>Download staffing by hour as CSV</button>
+              <span id="staff-hours-save-status" class="help" role="status"></span>
+            </div>
           </div>
           <p class="help">
             What this assumes: leads arrive at random through the staffed hours, and none arrive
