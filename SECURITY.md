@@ -10,6 +10,7 @@ Nothing leaves your browser.
 - A response time file is read by your browser, on your device. It is never uploaded.
 - Nothing is saved, on a server or in your browser. A saved scenario lives only in the open page. The address bar does not change while you type, so your numbers do not end up in browser history. Reload the page and they are gone.
 - The made-up sample is built by the page itself. Loading it makes no request.
+- A download is built by the page and handed to your browser to save on your device. It happens only when you press a download button, and it makes no request.
 - "Copy link to this scenario" builds a link with your numbers after the `#`. Browsers do not send that part of an address to any server. When someone opens the link, the page reads the numbers and then removes them from the address. Anyone you send the link to can see the numbers in it, and the link you opened stays in your own history.
 
 ## How to check this yourself
@@ -29,7 +30,9 @@ You can also download the repo, turn off your internet connection, and open `ind
 | Script injection into the page | The page never builds HTML from text. Trusted Types is enforced, so browsers that support it refuse to let any script do so. |
 | Running text as code | The policy blocks `eval` and similar. Inline scripts and inline styles are blocked too. |
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
-| A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid and the staffing by hour table are built from numbers the page worked out, never from the file's text. The breakdown by rep or source shows values from the file, and column names appear in the pickers and one heading. Each is placed as plain text, never as HTML, and never in a link or an attribute. |
+| A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid and the staffing by hour table are built from numbers the page worked out, never from the file's text. The bucket table and its bars are built the same way, and each bar's length is a number. The breakdown by rep or source shows values from the file, and column names appear in the pickers and one heading. Each is placed as plain text, never as HTML, and never in a link or an attribute. |
+| A value in your file that a spreadsheet would run as a formula when you open a download | Every download is written by one function. A text cell that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading apostrophe, so it is shown as text. Figures are written as plain numbers. The file name is one of three fixed names, never text from your file. |
+| A crafted value in the time zone setting | Only the exact offsets on the list are accepted, from UTC-12:00 to UTC+14:00 in half hours. Anything else means "as written". |
 | A CSV value chosen to break the page's own code, such as `__proto__` | Values used to group leads are kept in a store with no built-in names, so they are only ever labels. |
 | A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 200,000 rows are read. A date cell over 40 characters is not read. The breakdown puts at most 20 rows on the page, and a value over 60 characters is cut short. Business hours are worked out in one step for each lead, however far apart the two dates are. |
 | Absurd inputs that break the math | Every input has an upper limit, so results are always finite numbers. |
@@ -43,6 +46,7 @@ Tests in `test/security.test.js` check these on every change, so a later edit ca
 - This is a static page hosted on GitHub Pages. Whoever controls this repository controls what the demo serves. If that matters to you, download the files, read them, and run your own copy.
 - The frame protection relies on script, because GitHub Pages cannot send the response header that does this job natively. It fails closed: if scripts are disabled, the page stays hidden.
 - Browser extensions you have installed can read any page you visit. No web page can prevent that.
+- A downloaded file is an ordinary file on your device. It holds the names from the column you grouped by. Whoever you send it to can read them.
 - A shared link contains the numbers in it. Anyone who has the link can read them, and it is stored in the history of any browser that opens it.
 
 ## Supply chain
