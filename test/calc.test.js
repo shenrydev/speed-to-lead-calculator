@@ -1181,3 +1181,350 @@ test("the staffing download has one row for each day and block", () => {
   assert.deepEqual(back.rows[0], ["Monday", "0", "4", "1", "0.06", "1"]);
   assert.deepEqual(staffingExport({ ok: false }).length, 1);
 });
+
+// Work days picked one by one, clock time beside business hours time, the
+// leads that missed the target, the grid download, and the weeks
+
+const { missedTarget, missedExport, weeklyTrend, trendExport, gridExport } = require("../calc.js");
+const { serialize: writeCsv, parse: readCsv } = require("../csv.js");
+
+// Monday first. Tuesday to Saturday, Sunday to Thursday, and Wednesday only.
+const tuesdayToSaturday = { start: 9, end: 17, days: [false, true, true, true, true, true, false] };
+const sundayToThursday = { start: 9, end: 17, days: [true, true, true, true, false, false, true] };
+const wednesdayOnly = { start: 9, end: 17, days: [false, false, true, false, false, false, false] };
+
+test("picked work days count only those days", () => {
+  const worked = (from, to, hours) => minutesBetween(from, to, { hours });
+  // 2026-03-02 is a Monday. Inside one working day nothing changes.
+  assert.equal(worked("2026-03-03 09:15", "2026-03-03 09:45", tuesdayToSaturday), 30);
+  // Overnight: a lead at 11 pm starts its clock at 9 am on the next work day.
+  assert.equal(worked("2026-03-03 23:00", "2026-03-04 09:10", tuesdayToSaturday), 10);
+  // Late afternoon to the next morning: 30 minutes today and 20 tomorrow.
+  assert.equal(worked("2026-03-03 16:30", "2026-03-04 09:20", tuesdayToSaturday), 50);
+  // This team's weekend is Sunday and Monday. Saturday afternoon to Tuesday morning skips both.
+  assert.equal(worked("2026-03-07 16:30", "2026-03-10 09:20", tuesdayToSaturday), 50);
+  // Saturday is a work day here, so Friday afternoon to Saturday morning is one night.
+  assert.equal(worked("2026-03-06 16:30", "2026-03-07 09:20", tuesdayToSaturday), 50);
+  // A week that runs Sunday to Thursday: Thursday afternoon to Sunday morning.
+  assert.equal(worked("2026-03-05 16:30", "2026-03-08 09:10", sundayToThursday), 40);
+  // Created on a day off: the clock starts when the next work day opens.
+  assert.equal(worked("2026-03-02 11:00", "2026-03-03 09:05", tuesdayToSaturday), 5);
+  assert.equal(worked("2026-03-06 11:00", "2026-03-08 09:05", sundayToThursday), 5);
+  // Created outside hours and answered before the doors open: no working time passed.
+  assert.equal(worked("2026-03-03 18:00", "2026-03-04 07:30", tuesdayToSaturday), 0);
+  assert.equal(worked("2026-03-08 22:00", "2026-03-10 08:59", tuesdayToSaturday), 0);
+  // Created before closing and answered before the next opening: only the time before closing.
+  assert.equal(worked("2026-03-03 16:50", "2026-03-04 08:00", tuesdayToSaturday), 10);
+  // One work day a week: Wednesday 4 pm to the next Wednesday 10 am.
+  assert.equal(worked("2026-03-04 16:00", "2026-03-11 10:00", wednesdayOnly), 120);
+  assert.equal(worked("2026-03-05 00:00", "2026-03-10 23:59", wednesdayOnly), 0);
+  // Two full weeks at five days a week, whichever five they are.
+  assert.equal(worked("2026-03-23 00:00", "2026-04-06 00:00", tuesdayToSaturday), 10 * 8 * 60);
+  assert.equal(worked("2026-03-23 00:00", "2026-04-06 00:00", sundayToThursday), 10 * 8 * 60);
+  // Backwards stays negative, so it is still caught.
+  assert.ok(worked("2026-03-04 10:00", "2026-03-03 10:00", tuesdayToSaturday) < 0);
+});
+
+test("picked work days agree with the two older settings and with counting minute by minute", () => {
+  const pairs = [
+    ["2026-03-02 00:00", "2026-03-02 23:59"],
+    ["2026-03-05 13:37", "2026-03-17 02:11"],
+    ["2026-02-27 18:20", "2026-03-02 08:59"],
+    ["2026-03-07 23:59", "2026-03-23 12:00"],
+    ["2028-02-25 07:00", "2028-03-04 19:30"],
+  ];
+  const mondayToFriday = [true, true, true, true, true, false, false];
+  const everyDay = [true, true, true, true, true, true, true];
+  for (const [from, to] of pairs) {
+    assert.equal(minutesBetween(from, to, { hours: { start: 9, end: 17, days: mondayToFriday } }), minutesBetween(from, to, { hours: office }));
+    assert.equal(
+      minutesBetween(from, to, { hours: { start: 9, end: 17, days: everyDay } }),
+      minutesBetween(from, to, { hours: { start: 9, end: 17, weekdaysOnly: false } }),
+    );
+    // The list of days wins over the older setting when both are given.
+    assert.equal(
+      minutesBetween(from, to, { hours: { start: 9, end: 17, days: everyDay, weekdaysOnly: true } }),
+      minutesBetween(from, to, { hours: { start: 9, end: 17, weekdaysOnly: false } }),
+    );
+  }
+  function slow(from, to, hours) {
+    let total = 0;
+    for (let at = parseStamp(from).minutes; at < parseStamp(to).minutes; at++) {
+      const weekday = (Math.floor(at / 1440) + 3) % 7;
+      const hour = Math.floor((at % 1440) / 60);
+      if (hour >= hours.start && hour < hours.end && hours.days[weekday]) total += 1;
+    }
+    return total;
+  }
+  const sets = [tuesdayToSaturday, sundayToThursday, wednesdayOnly, { start: 0, end: 24, days: [true, false, true, false, true, false, true] }, { start: 22, end: 24, days: [false, false, false, false, false, true, true] }];
+  for (const hours of sets) for (const [from, to] of pairs) assert.equal(minutesBetween(from, to, { hours }), slow(from, to, hours), `${from} to ${to}`);
+});
+
+test("work days that make no sense are refused", () => {
+  const bad = [[], [true, true, true, true, true, true], [false, false, false, false, false, false, false], [1, 1, 1, 1, 1, 0, 0], "weekdays", { 0: true, length: 7 }, [true, true, true, true, true, true, true, true]];
+  for (const days of bad) {
+    const hours = { start: 9, end: 17, days };
+    assert.equal(minutesBetween("2026-03-02 09:00", "2026-03-02 10:00", { hours }), null);
+    const times = responseTimes([{ created: "2026-03-02 09:00", responded: "2026-03-02 10:00" }], { hours });
+    assert.equal(times.ok, false);
+    assert.ok(times.message.length > 0);
+  }
+  assert.equal(responseTimes([], { hours: { start: 9, end: 17, days: [false, false, false, false, false, false, false] } }).message, "Pick at least one work day.");
+});
+
+test("every lead carries its clock time beside its business hours time", () => {
+  const records = [
+    { created: "2026-03-06 16:30", responded: "2026-03-09 09:20" }, // Friday afternoon to Monday morning
+    { created: "2026-03-03 10:00", responded: "2026-03-03 10:12" }, // inside one working day
+    { created: "2026-03-03 23:00", responded: "2026-03-04 07:00" }, // created and answered at night
+    { created: "2026-03-03 10:00", responded: "" }, // never answered
+    { created: "soon", responded: "2026-03-03 10:00" }, // unreadable
+    { created: "2026-03-03 10:00", responded: "2026-03-03 09:00" }, // backwards
+  ];
+  const times = responseTimes(records, { hours: office });
+  assert.deepEqual(times.minutes.slice(0, 3), [50, 12, 0]);
+  assert.deepEqual(times.clock.slice(0, 3), [3890, 12, 480]);
+  assert.equal(times.clock.length, records.length);
+  for (const index of [3, 4, 5]) {
+    assert.ok(Number.isNaN(times.minutes[index]));
+    assert.ok(Number.isNaN(times.clock[index]));
+  }
+  // Business hours time is never longer than clock time.
+  times.minutes.slice(0, 3).forEach((value, index) => assert.ok(value <= times.clock[index]));
+  // With every hour counted the two are the same.
+  const plain = responseTimes(records);
+  assert.deepEqual(plain.clock, plain.minutes);
+  // The clock time does not depend on which days are picked, and it moves with the zone the same way.
+  assert.deepEqual(responseTimes(records, { hours: tuesdayToSaturday }).clock, times.clock);
+  assert.deepEqual(responseTimes(records, { hours: office, offsetMinutes: -300 }).clock.slice(0, 3), [3890, 12, 480]);
+  // Summaries of the two lists stand side by side.
+  assert.equal(responseStats(times.minutes, 15).median, 12);
+  assert.equal(responseStats(times.clock, 15).median, 480);
+});
+
+test("the missed target list is slowest first, with the row in the file and the minutes late", () => {
+  const records = [
+    { minutes: 3, never: false, group: "Rep A" }, // row 2, in time
+    { minutes: 45, never: false, group: "Rep B" }, // row 3
+    { minutes: NaN, never: true, group: " rep c " }, // row 4, never answered
+    { minutes: 5, never: false, group: "Rep A" }, // row 5, exactly on target
+    { minutes: 600, never: false, group: "" }, // row 6
+    { minutes: NaN, never: false, group: "Rep A" }, // row 7, not usable
+    { minutes: 45, never: false, group: "Rep D" }, // row 8, ties with row 3
+    { minutes: NaN, never: true, group: "Rep B" }, // row 9, never answered
+    { minutes: 5.5, never: false, group: "Rep A" }, // row 10
+    { minutes: -4, never: false, group: "Rep A" }, // row 11, not usable
+    { minutes: 0.2, never: false, group: "Rep A" }, // row 12, counts as one minute
+  ];
+  const list = missedTarget(records, { targetMinutes: 5, grouped: true });
+  assert.equal(list.ok, true);
+  assert.equal(list.counted, 9);
+  assert.equal(list.skipped, 2);
+  assert.equal(list.missed, 6);
+  assert.equal(list.never, 2);
+  assert.equal(list.late, 4);
+  assert.equal(list.share, 6 / 9);
+  assert.equal(list.rest, 0);
+  assert.deepEqual(list.rows.map((row) => row.row), [4, 9, 6, 3, 8, 10]);
+  assert.deepEqual(list.rows.map((row) => row.late), [null, null, 595, 40, 40, 0.5]);
+  assert.deepEqual(list.rows.map((row) => row.minutes), [null, null, 600, 45, 45, 5.5]);
+  assert.deepEqual(list.rows.map((row) => row.group), ["rep c", "Rep B", "(blank)", "Rep B", "Rep D", "Rep A"]);
+  assert.deepEqual(list.rows.map((row) => row.never), [true, true, false, false, false, false]);
+  // Without a group column no group is carried.
+  const plain = missedTarget(records, { targetMinutes: 5 });
+  assert.equal(plain.grouped, false);
+  assert.ok(plain.rows.every((row) => !("group" in row)));
+  // A looser target leaves fewer leads on the list. Never answered leads always miss.
+  assert.deepEqual(missedTarget(records, { targetMinutes: 45 }).rows.map((row) => row.row), [4, 9, 6]);
+  assert.deepEqual(missedTarget(records, { targetMinutes: 525600 }).rows.map((row) => row.row), [4, 9]);
+});
+
+test("the missed target list shows 20 by default and reports the rest", () => {
+  const records = [];
+  for (let i = 0; i < 500; i++) records.push({ minutes: i % 10 === 0 ? 2 : 10 + ((i * 37) % 400), never: false });
+  const list = missedTarget(records, { targetMinutes: 5 });
+  assert.equal(list.missed, 450);
+  assert.equal(list.rows.length, 20);
+  assert.equal(list.rest, 430);
+  for (let i = 1; i < list.rows.length; i++) assert.ok(list.rows[i - 1].minutes >= list.rows[i].minutes);
+  const all = missedTarget(records, { targetMinutes: 5, limit: 200000 });
+  assert.equal(all.rows.length, 450);
+  assert.equal(all.rest, 0);
+  assert.deepEqual(all.rows.slice(0, 20), list.rows);
+  // Every row on the list is over the target, and no lead over the target is left off.
+  assert.ok(all.rows.every((row) => row.minutes > 5 && row.late === row.minutes - 5));
+  assert.equal(new Set(all.rows.map((row) => row.row)).size, 450);
+  // Nobody missed: the list is empty and still usable.
+  const none = missedTarget([{ minutes: 2 }, { minutes: 5 }], { targetMinutes: 5 });
+  assert.equal(none.ok, true);
+  assert.equal(none.missed, 0);
+  assert.deepEqual(none.rows, []);
+});
+
+test("the missed target list refuses a missing target and a file with nothing to check", () => {
+  for (const targetMinutes of [NaN, undefined, 0, -5, 525601, Infinity, "5"]) {
+    const list = missedTarget([{ minutes: 10 }], { targetMinutes });
+    assert.equal(list.ok, false);
+    assert.match(list.message, /Set a target response time/);
+  }
+  assert.equal(missedTarget([{ minutes: 10 }]).ok, false);
+  for (const records of [[], null, undefined, [{ minutes: NaN }, { minutes: "10" }]]) {
+    const list = missedTarget(records, { targetMinutes: 5 });
+    assert.equal(list.ok, false);
+    assert.match(list.message, /No leads with a usable response time/);
+  }
+});
+
+test("group values on the missed target list are plain text, however odd", () => {
+  const long = "x".repeat(200);
+  const names = ["__proto__", "constructor", "<img src=x onerror=alert(1)>", "=1+1", long, null, undefined, 42];
+  const list = missedTarget(names.map((group) => ({ minutes: 90, never: false, group })), { targetMinutes: 5, grouped: true });
+  assert.deepEqual(list.rows.map((row) => row.group), ["__proto__", "constructor", "<img src=x onerror=alert(1)>", "=1+1", "x".repeat(60) + "...", "(blank)", "(blank)", "42"]);
+  assert.ok(list.rows.every((row) => typeof row.group === "string"));
+  assert.equal({}.polluted, undefined);
+});
+
+test("the missed target download has a row for each lead and safe cells", () => {
+  const records = [
+    { minutes: 45.126, never: false, group: "=HYPERLINK(\"http://example.invalid\")" },
+    { minutes: NaN, never: true, group: "+Rep B" },
+    { minutes: 2, never: false, group: "Rep A" },
+  ];
+  const list = missedTarget(records, { targetMinutes: 5, grouped: true });
+  const rows = missedExport(list, "owner");
+  assert.deepEqual(rows, [
+    ["Row in file", "owner", "Status", "Response time (minutes)", "Late by (minutes)"],
+    [3, "+Rep B", "Never answered", "", ""],
+    [2, "=HYPERLINK(\"http://example.invalid\")", "Answered late", 45.13, 40.13],
+  ]);
+  // Written through the CSV writer, no cell can run as a formula.
+  const back = readCsv(writeCsv(rows));
+  assert.equal(back.rows[0][1], "'+Rep B");
+  assert.equal(back.rows[1][1], "'=HYPERLINK(\"http://example.invalid\")");
+  for (const row of [back.headers].concat(back.rows)) for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/);
+  assert.equal(readCsv(writeCsv(missedExport(list, "=owner"))).headers[1], "'=owner");
+  // With business hours on, the headers say so.
+  assert.deepEqual(missedExport(list, "owner", true)[0], ["Row in file", "owner", "Status", "Response time (business minutes)", "Late by (business minutes)"]);
+  // Without groups there is no group column, and a blank column name falls back to a plain word.
+  assert.deepEqual(missedExport(missedTarget(records, { targetMinutes: 5 }), "owner")[0], ["Row in file", "Status", "Response time (minutes)", "Late by (minutes)"]);
+  assert.equal(missedExport(list, "  ")[0][1], "Value");
+  // Nothing to write gives the header row only.
+  assert.equal(missedExport(null).length, 1);
+  assert.equal(missedExport({ ok: false }, "owner").length, 1);
+});
+
+test("the grid download has one row for each day and hour", () => {
+  const grid = arrivalGrid([
+    { when: "2026-03-02 09:15", minutes: 10 },
+    { when: "2026-03-02 09:45", minutes: 25 },
+    { when: "2026-03-08 23:59", minutes: 90.456 },
+  ]);
+  const rows = gridExport(grid);
+  assert.equal(rows.length, 1 + 7 * 24);
+  assert.deepEqual(rows[0], ["Day", "Hour", "Leads", "Median (minutes)"]);
+  assert.deepEqual(rows[1], ["Monday", 0, 0, ""]);
+  assert.deepEqual(rows[1 + 9], ["Monday", 9, 2, 17.5]);
+  assert.deepEqual(rows[rows.length - 1], ["Sunday", 23, 1, 90.46]);
+  // The lead counts add up to the leads placed on the grid.
+  assert.equal(rows.slice(1).reduce((sum, row) => sum + row[2], 0), grid.used);
+  // Every cell is the page's own word or a number.
+  const back = readCsv(writeCsv(rows));
+  assert.equal(back.rows.length, 168);
+  assert.equal(gridExport(null).length, 1);
+  assert.equal(gridExport({ ok: false }).length, 1);
+});
+
+test("the weeks run Monday to Sunday and are listed oldest first", () => {
+  const records = [
+    { when: "2026-03-02 00:00", minutes: 10 }, // Monday, week of 2 March
+    { when: "2026-03-08 23:59", minutes: 30 }, // Sunday, the same week
+    { when: "2026-03-04 12:00", minutes: NaN, never: true }, // never answered, the same week
+    { when: "2026-03-09 00:00", minutes: 4 }, // Monday, week of 9 March
+    { when: "2026-03-25 10:00", minutes: 0.5 }, // week of 23 March, counts as one minute
+    { when: "2026-03-26 10:00", minutes: 200 },
+    { when: "2026-03-27 10:00", minutes: 60 },
+    { when: "not a date", minutes: 60 }, // unreadable date
+    { when: "2026-03-27 10:00", minutes: NaN }, // no usable response time
+  ];
+  const trend = weeklyTrend(records, { targetMinutes: 5 });
+  assert.equal(trend.ok, true);
+  assert.equal(trend.used, 7);
+  assert.equal(trend.badDates, 1);
+  assert.equal(trend.skipped, 1);
+  assert.equal(trend.total, 4);
+  assert.deepEqual(trend.weeks, [
+    { start: "2026-03-02", leads: 3, answered: 2, never: 1, median: 20, withinTarget: 0 },
+    { start: "2026-03-09", leads: 1, answered: 1, never: 0, median: 4, withinTarget: 1 },
+    // A week with no leads is still listed, so a gap in the file can be seen.
+    { start: "2026-03-16", leads: 0, answered: 0, never: 0, median: null, withinTarget: null },
+    { start: "2026-03-23", leads: 3, answered: 3, never: 0, median: 60, withinTarget: 1 / 3 },
+  ]);
+  // The leads add up, and the order of the records does not matter.
+  assert.equal(trend.weeks.reduce((sum, week) => sum + week.leads, 0), trend.used);
+  assert.deepEqual(weeklyTrend(records.slice().reverse(), { targetMinutes: 5 }).weeks, trend.weeks);
+  // With no target there is no share.
+  assert.ok(weeklyTrend(records).weeks.every((week) => week.withinTarget === null));
+  // Only the latest weeks are kept when a limit is set.
+  const latest = weeklyTrend(records, { targetMinutes: 5, limit: 2 });
+  assert.equal(latest.total, 4);
+  assert.deepEqual(latest.weeks.map((week) => week.start), ["2026-03-16", "2026-03-23"]);
+});
+
+test("the weeks follow the time zone setting, the date order, and month and year ends", () => {
+  // Sunday 11:30 pm as written is Monday in a zone two hours ahead.
+  const late = [{ when: "2026-03-08 23:30", minutes: 10 }];
+  assert.equal(weeklyTrend(late).weeks[0].start, "2026-03-02");
+  assert.equal(weeklyTrend(late, { offsetMinutes: 120 }).weeks[0].start, "2026-03-09");
+  // Monday 1 am as written is Sunday in a zone five hours behind.
+  assert.equal(weeklyTrend([{ when: "2026-03-09T01:00:00Z", minutes: 10 }], { offsetMinutes: -300 }).weeks[0].start, "2026-03-02");
+  // A week that crosses a year end is named by its Monday.
+  const yearEnd = weeklyTrend([{ when: "2027-01-01 10:00", minutes: 10 }, { when: "2027-01-04 10:00", minutes: 10 }]);
+  assert.deepEqual(yearEnd.weeks.map((week) => week.start), ["2026-12-28", "2027-01-04"]);
+  // Across the leap day of 2028.
+  assert.equal(weeklyTrend([{ when: "2028-03-01 10:00", minutes: 10 }]).weeks[0].start, "2028-02-28");
+  // Day first dates are worked out from the file, or set.
+  const dayFirst = weeklyTrend([{ when: "13/03/2026 10:00", minutes: 10 }, { when: "02/03/2026 10:00", minutes: 10 }]);
+  assert.equal(dayFirst.dayFirst, true);
+  assert.deepEqual(dayFirst.weeks.map((week) => week.start), ["2026-03-02", "2026-03-09"]);
+  assert.equal(weeklyTrend([{ when: "02/03/2026 10:00", minutes: 10 }], { dayFirst: false }).weeks[0].start, "2026-02-02");
+  // Fifty years of weeks is still one quick pass.
+  const wide = weeklyTrend([{ when: "1976-01-05 10:00", minutes: 10 }, { when: "2026-03-02 10:00", minutes: 10 }], { limit: 200000 });
+  assert.equal(wide.total, wide.weeks.length);
+  assert.equal(wide.weeks.length, 2618);
+  assert.equal(wide.weeks[0].start, "1976-01-05");
+  assert.equal(wide.weeks[wide.weeks.length - 1].start, "2026-03-02");
+});
+
+test("the weeks refuse a file with no readable dates or no response times", () => {
+  const noDates = weeklyTrend([{ when: "soon", minutes: 10 }, { when: "", minutes: 10 }]);
+  assert.equal(noDates.ok, false);
+  assert.equal(noDates.badDates, 2);
+  assert.match(noDates.message, /No dates in that column could be read/);
+  const noTimes = weeklyTrend([{ when: "2026-03-02 10:00", minutes: NaN }]);
+  assert.equal(noTimes.ok, false);
+  assert.match(noTimes.message, /No leads with a usable response time/);
+  assert.equal(weeklyTrend([]).ok, false);
+  assert.equal(weeklyTrend(null).ok, false);
+});
+
+test("the weeks download has a row for each week", () => {
+  const trend = weeklyTrend(
+    [
+      { when: "2026-03-02 10:00", minutes: 10.126 },
+      { when: "2026-03-03 10:00", minutes: NaN, never: true },
+      { when: "2026-03-17 10:00", minutes: 3 },
+    ],
+    { targetMinutes: 5 },
+  );
+  assert.deepEqual(trendExport(trend), [
+    ["Week starting (Monday)", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"],
+    ["2026-03-02", 2, 1, 1, 10.13, 0],
+    ["2026-03-09", 0, 0, 0, "", ""],
+    ["2026-03-16", 1, 1, 0, 3, 100],
+  ]);
+  const back = readCsv(writeCsv(trendExport(trend)));
+  assert.equal(back.rows.length, 3);
+  for (const row of [back.headers].concat(back.rows)) for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/);
+  assert.equal(trendExport(null).length, 1);
+  assert.equal(trendExport({ ok: false }).length, 1);
+});

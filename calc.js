@@ -493,30 +493,44 @@
     };
   }
 
-  // Business hours: only time from `start` to `end` o'clock counts, and with
-  // `weekdaysOnly` only Monday to Friday. Returns what is wrong, or "".
+  // Business hours: only time from `start` to `end` o'clock counts. The work
+  // days are set one of two ways. `days` is a list of seven true or false
+  // values, Monday first, one for each day of the week. Without it,
+  // `weekdaysOnly` means Monday to Friday, and otherwise every day counts.
+  // Returns what is wrong, or "".
   function hoursProblem(hours) {
     if (!hours || !isNumber(hours.start) || !isNumber(hours.end)) return "Pick a start and an end hour.";
     if (Math.floor(hours.start) !== hours.start || Math.floor(hours.end) !== hours.end) return "Business hours must be whole hours.";
     if (hours.start < 0 || hours.start > 23 || hours.end < 1 || hours.end > 24) return "Business hours must fall between 0 and 24.";
     if (hours.end <= hours.start) return "The end of business hours must be after the start.";
+    if (hours.days !== undefined && hours.days !== null) {
+      if (!Array.isArray(hours.days) || hours.days.length !== 7) return "Work days must be a list of seven days, Monday first.";
+      for (var i = 0; i < 7; i++) if (typeof hours.days[i] !== "boolean") return "Each work day must be on or off.";
+      if (hours.days.indexOf(true) === -1) return "Pick at least one work day.";
+    }
     return "";
+  }
+
+  // The seven work days of usable business hours, Monday first.
+  function workDays(hours) {
+    if (Array.isArray(hours.days)) return hours.days;
+    var weekdays = !!hours.weekdaysOnly;
+    return [true, true, true, true, true, !weekdays, !weekdays];
   }
 
   // Working minutes from the start of the running clock up to `at`. Day 0 of
   // the clock is a Thursday. Whole weeks are counted in one step, so this
   // takes the same time for a gap of an hour or of ten years.
-  function workedUntil(at, hours) {
+  function workedUntil(at, hours, open) {
+    if (!open) open = workDays(hours);
     var perDay = (hours.end - hours.start) * 60;
     var day = Math.floor(at / 1440);
-    var days = day;
-    if (hours.weekdaysOnly) {
-      var weeks = Math.floor(day / 7);
-      days = weeks * 5;
-      for (var d = weeks * 7; d < day; d++) if ((d + 3) % 7 < 5) days += 1;
-    }
-    var open = !hours.weekdaysOnly || (day + 3) % 7 < 5;
-    var today = open ? Math.min(Math.max(at - day * 1440 - hours.start * 60, 0), perDay) : 0;
+    var perWeek = 0;
+    for (var w = 0; w < 7; w++) if (open[w]) perWeek += 1;
+    var weeks = Math.floor(day / 7);
+    var days = weeks * perWeek;
+    for (var d = weeks * 7; d < day; d++) if (open[(d + 3) % 7]) days += 1;
+    var today = open[(day + 3) % 7] ? Math.min(Math.max(at - day * 1440 - hours.start * 60, 0), perDay) : 0;
     return days * perDay + today;
   }
 
@@ -542,7 +556,9 @@
   // badDates, and a response before the creation is counted in backwards.
   // `minutes` and `never` line up with the records. A lead with no usable
   // response time has NaN in `minutes`. `offsetMinutes` is the time zone
-  // setting, and business hours are then counted in that zone.
+  // setting, and business hours are then counted in that zone. `clock` lines
+  // up with `minutes` and always holds the plain time on the clock, nights
+  // and weekends included, so the two can be set side by side.
   function responseTimes(records, options) {
     var hours = options && options.hours ? options.hours : null;
     var offset = options ? options.offsetMinutes : null;
@@ -556,7 +572,9 @@
       });
       dayFirst = detectDayFirst(texts);
     }
+    var open = hours ? workDays(hours) : null;
     var minutes = [];
+    var clock = [];
     var never = [];
     var answered = 0;
     var neverAnswered = 0;
@@ -564,6 +582,7 @@
     var backwards = 0;
     records.forEach(function (record) {
       var value = NaN;
+      var plain = NaN;
       var unanswered = false;
       var start = parseStamp(record.created, dayFirst, offset);
       if (!start) badDates += 1;
@@ -575,16 +594,19 @@
         if (!end) badDates += 1;
         else if (end.minutes < start.minutes) backwards += 1;
         else {
-          value = hours ? workedUntil(end.minutes, hours) - workedUntil(start.minutes, hours) : end.minutes - start.minutes;
+          plain = end.minutes - start.minutes;
+          value = hours ? workedUntil(end.minutes, hours, open) - workedUntil(start.minutes, hours, open) : plain;
           answered += 1;
         }
       }
       minutes.push(value);
+      clock.push(plain);
       never.push(unanswered);
     });
     return {
       ok: true,
       minutes: minutes,
+      clock: clock,
       never: never,
       answered: answered,
       neverAnswered: neverAnswered,
@@ -905,6 +927,170 @@
     };
   }
 
+  // Every lead that missed the target, slowest first. Each record is
+  // { minutes, never, group }, in the order of the file. `never` marks a lead
+  // that was never answered. Those come first, in file order, because they
+  // have waited longest and have no response time to sort by. After them
+  // come the leads answered late, the longest wait first, and leads with the
+  // same wait in file order. `row` is the place in the file, counting the
+  // header as row 1, as a spreadsheet does. `late` is the minutes past the
+  // target. A record with no usable response time that is not marked as
+  // never answered is left out and counted in `skipped`. With `grouped`, each
+  // row carries its group value as text, cut the same way as in
+  // groupBreakdown(). `limit` caps the rows returned, and `missed` is always
+  // the full count.
+  var MAX_MISSED_SHOWN = 20;
+  function missedTarget(records, options) {
+    var target = options ? options.targetMinutes : NaN;
+    if (!isNumber(target) || target < MIN_MINUTES || target > MAX_MINUTES)
+      return { ok: false, message: "Set a target response time from 1 minute to one year to list the leads that missed it." };
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_MISSED_SHOWN;
+    var grouped = !!(options && options.grouped);
+    var unanswered = [];
+    var late = [];
+    var counted = 0;
+    var skipped = 0;
+    (records || []).forEach(function (record, index) {
+      var usable = isNumber(record.minutes) && record.minutes >= 0;
+      if (!usable && !record.never) {
+        skipped += 1;
+        return;
+      }
+      counted += 1;
+      if (!usable) {
+        unanswered.push({ index: index, never: true, minutes: null, late: null });
+        return;
+      }
+      var minutes = Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES);
+      if (minutes > target) late.push({ index: index, never: false, minutes: minutes, late: minutes - target });
+    });
+    if (counted === 0) return { ok: false, skipped: skipped, message: "No leads with a usable response time were found to check against the target." };
+    late.sort(function (a, b) {
+      return b.minutes - a.minutes || a.index - b.index;
+    });
+    var all = unanswered.concat(late);
+    var rows = all.slice(0, limit).map(function (item) {
+      var row = { row: item.index + 2, never: item.never, minutes: item.minutes, late: item.late };
+      if (grouped) {
+        var value = records[item.index].group;
+        var name = value === undefined || value === null ? "" : String(value).trim();
+        row.group = name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
+      }
+      return row;
+    });
+    return {
+      ok: true,
+      target: target,
+      counted: counted,
+      missed: all.length,
+      never: unanswered.length,
+      late: late.length,
+      share: all.length / counted,
+      grouped: grouped,
+      rows: rows,
+      rest: all.length - rows.length,
+      skipped: skipped,
+    };
+  }
+
+  // "2026-03-02" from a count of whole days on the running clock.
+  function dateOfDay(dayNumber) {
+    return new Date(dayNumber * 86400000).toISOString().slice(0, 10);
+  }
+
+  // Response times week by week, to show whether follow-up is getting faster
+  // or slower. Each record is { when, minutes, never }. A week runs Monday to
+  // Sunday and is named by the date of its Monday. A lead counts in the week
+  // it arrived. Every week from the first to the last in the file is listed,
+  // a week with no leads included, oldest first. The share within target is
+  // of all the week's leads, so a lead that was never answered counts as
+  // missed. A record with a date that cannot be read is counted in badDates,
+  // and one with no usable response time that is not marked never answered
+  // in skipped. `limit` keeps only the most recent weeks, and `total` is the
+  // full count. `offsetMinutes` is the time zone setting.
+  var MAX_WEEKS_SHOWN = 26;
+  function weeklyTrend(records, options) {
+    var target = options && isNumber(options.targetMinutes) ? options.targetMinutes : null;
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_WEEKS_SHOWN;
+    var dayFirst =
+      options && typeof options.dayFirst === "boolean"
+        ? options.dayFirst
+        : detectDayFirst(
+            (records || []).map(function (record) {
+              return record.when;
+            }),
+          );
+    var offset = options ? options.offsetMinutes : null;
+    var found = Object.create(null);
+    var first = null;
+    var last = null;
+    var used = 0;
+    var badDates = 0;
+    var skipped = 0;
+    (records || []).forEach(function (record) {
+      var usable = isNumber(record.minutes) && record.minutes >= 0;
+      if (!usable && !record.never) {
+        skipped += 1;
+        return;
+      }
+      var when = parseStamp(record.when, dayFirst, offset);
+      if (!when) {
+        badDates += 1;
+        return;
+      }
+      used += 1;
+      var monday = when.dayNumber - when.day;
+      var week = found[monday];
+      if (!week) week = found[monday] = { leads: 0, never: 0, within: 0, times: [] };
+      if (first === null || monday < first) first = monday;
+      if (last === null || monday > last) last = monday;
+      week.leads += 1;
+      if (!usable) {
+        week.never += 1;
+        return;
+      }
+      var minutes = Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES);
+      week.times.push(minutes);
+      if (target !== null && minutes <= target) week.within += 1;
+    });
+    if (used === 0)
+      return {
+        ok: false,
+        badDates: badDates,
+        skipped: skipped,
+        message:
+          badDates > 0
+            ? "No dates in that column could be read, so the leads cannot be split by week."
+            : "No leads with a usable response time were found to split by week.",
+      };
+    var weeks = [];
+    for (var monday = first; monday <= last; monday += 7) {
+      var week = found[monday];
+      var times = week
+        ? week.times.sort(function (a, b) {
+            return a - b;
+          })
+        : [];
+      weeks.push({
+        start: dateOfDay(monday),
+        leads: week ? week.leads : 0,
+        answered: times.length,
+        never: week ? week.never : 0,
+        median: times.length > 0 ? medianOf(times) : null,
+        withinTarget: target === null || !week ? null : week.within / week.leads,
+      });
+    }
+    return {
+      ok: true,
+      used: used,
+      badDates: badDates,
+      skipped: skipped,
+      dayFirst: dayFirst,
+      total: weeks.length,
+      weeks: weeks.slice(Math.max(weeks.length - limit, 0)),
+    };
+  }
+
   // Rows for the CSV downloads: a header row, then one row for each line of
   // the table. Figures are written as numbers and names as text. The CSV
   // writer in csv.js makes any text that could run as a formula safe.
@@ -955,6 +1141,61 @@
     return rows;
   }
 
+  // The list from missedTarget(). `columnName` is the header of the group
+  // column, used only when the list carries groups. With `business`, the
+  // headers say the minutes are business hours minutes.
+  function missedExport(list, columnName, business) {
+    var grouped = !!(list && list.ok && list.grouped);
+    var name = typeof columnName === "string" && columnName.trim() !== "" ? columnName : "Value";
+    var kind = business ? "business minutes" : "minutes";
+    var head = ["Row in file"];
+    if (grouped) head.push(name);
+    var rows = [head.concat(["Status", "Response time (" + kind + ")", "Late by (" + kind + ")"])];
+    if (!list || !list.ok) return rows;
+    list.rows.forEach(function (item) {
+      var row = [item.row];
+      if (grouped) row.push(String(item.group));
+      rows.push(
+        row.concat([
+          item.never ? "Never answered" : "Answered late",
+          item.never ? "" : rounded(item.minutes, 2),
+          item.never ? "" : rounded(item.late, 2),
+        ]),
+      );
+    });
+    return rows;
+  }
+
+  // The grid from arrivalGrid(), one row for each day and hour. Hours run
+  // from 0 to 23. An hour with no leads has a blank median.
+  function gridExport(grid) {
+    var rows = [["Day", "Hour", "Leads", "Median (minutes)"]];
+    if (!grid || !grid.ok) return rows;
+    grid.cells.forEach(function (cells, day) {
+      cells.forEach(function (cell, hour) {
+        rows.push([grid.days[day], hour, cell.count, cell.median === null ? "" : rounded(cell.median, 2)]);
+      });
+    });
+    return rows;
+  }
+
+  // The weeks from weeklyTrend().
+  function trendExport(trend) {
+    var rows = [["Week starting (Monday)", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]];
+    if (!trend || !trend.ok) return rows;
+    trend.weeks.forEach(function (week) {
+      rows.push([
+        week.start,
+        week.leads,
+        week.answered,
+        week.never,
+        week.median === null ? "" : rounded(week.median, 2),
+        week.withinTarget === null ? "" : rounded(week.withinTarget * 100, 1),
+      ]);
+    });
+    return rows;
+  }
+
   // "45 min", "1.7 hr", "2 days". Shared by the page, the chart, and the summary.
   function formatDuration(minutes) {
     function tidy(value) {
@@ -975,6 +1216,11 @@
     groupExport: groupExport,
     bucketExport: bucketExport,
     staffingExport: staffingExport,
+    missedTarget: missedTarget,
+    missedExport: missedExport,
+    weeklyTrend: weeklyTrend,
+    trendExport: trendExport,
+    gridExport: gridExport,
     timeZones: timeZones,
     readOffset: readOffset,
     offsetLabel: offsetLabel,
