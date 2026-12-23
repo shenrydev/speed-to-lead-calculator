@@ -790,10 +790,17 @@ test("every download goes through the safe CSV writer and one save function", ()
   assert.equal([...app.matchAll(/\.download = /g)].length, 1);
   assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
   assert.match(app, /revokeObjectURL\(url\)/);
-  // The three calls, each with a fixed file name.
+  // The six calls, each with a fixed file name.
   const saves = [...app.matchAll(/saveCsv\((?!rows, fileName)[^\n]*?, "([^"]+)", "[a-z-]+"\);/g)].map((m) => m[1]);
-  assert.deepEqual(saves, ["response-time-buckets.csv", "response-time-by-group.csv", "staffing-by-hour.csv"]);
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+  assert.deepEqual(saves, [
+    "response-time-buckets.csv",
+    "response-time-by-group.csv",
+    "staffing-by-hour.csv",
+    "leads-that-missed-target.csv",
+    "response-time-by-day-and-hour.csv",
+    "response-time-by-week.csv",
+  ]);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 7);
   assert.doesNotMatch(app, /data:text|encodeURIComponent/);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|showSaveFilePicker/, `${name} opens a window or talks to one`);
 });
@@ -827,4 +834,347 @@ test("no file in the project has a long dash, and the styles for the new parts s
   assert.match(part, /\.bucket-row\s*\{[^}]*grid-template-columns: [^;]*minmax\(/);
   assert.match(part, /\.downloads\s*\{[^}]*flex-wrap: wrap/);
   assert.doesNotMatch(part, /\d{3,}px|min-width/);
+});
+
+// Picked work days, clock time beside business hours time, the leads that
+// missed the target, the grid download, and the weeks
+
+test("work days can be picked one by one, and business hours time is set beside clock time", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  // With every hour counted there is nothing to set side by side.
+  assert.equal(page.get("real-clock").hidden, true);
+  page.pick("real-hours", "business");
+  assert.equal(page.get("real-clock").hidden, false);
+  assert.equal(page.get("real-day-fields").hidden, true);
+  const rows = () => page.get("real-clock-rows").children.map((row) => row.children.map((cell) => cell.text));
+  assert.deepEqual(rows(), [
+    ["Median", "29 min", "47 min"],
+    ["Average", "40 min", "8.6 hr"],
+    ["Slowest tenth start at", "1.5 hr", "1.3 days"],
+    ["Answered within 5 min", "7.8%", "3.6%"],
+  ]);
+  assert.match(page.get("real-clock-note").textContent, /the same 359 leads/);
+  assert.match(page.get("real-clock-note").textContent, /9 am to 5 pm, Monday to Friday/);
+  assert.match(page.get("real-result").textContent, /Median 29 min.*These figures are in business hours time\./);
+
+  // Picking the days: Monday to Saturday counts Saturday mornings too.
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = day < 6;
+  page.pick("real-days", "custom");
+  assert.equal(page.get("real-day-fields").hidden, false);
+  assert.match(page.get("real-hours-help").textContent, /9 am to 5 pm, Monday, Tuesday, Wednesday, Thursday, Friday and Saturday, counts/);
+  assert.deepEqual(rows()[0], ["Median", "31 min", "47 min"]);
+  // The clock column does not move with the days.
+  assert.deepEqual(rows().map((row) => row[2]), ["47 min", "8.6 hr", "1.3 days", "3.6%"]);
+  // The same five days picked by hand give the same figures as the ready-made choice.
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = day < 5;
+  page.pick("real-days", "custom");
+  assert.deepEqual(rows()[0], ["Median", "29 min", "47 min"]);
+  // One day, and then none.
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = day === 2;
+  page.pick("real-days", "custom");
+  assert.match(page.get("real-hours-help").textContent, /Wednesday only, counts/);
+  assert.equal(page.get("real-apply").disabled, false);
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = false;
+  page.pick("real-days", "custom");
+  assert.equal(page.get("real-result").textContent, "Pick at least one work day.");
+  assert.equal(page.get("real-apply").disabled, true);
+  assert.equal(page.get("real-clock").hidden, true);
+  assert.equal(page.get("real-missed").hidden, true);
+  // A tick box holding anything but a plain yes is a day off, and an unknown choice of days is Monday to Friday.
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = "<script>";
+  page.pick("real-days", "custom");
+  assert.equal(page.get("real-result").textContent, "Pick at least one work day.");
+  page.pick("real-days", "<script>");
+  assert.deepEqual(rows()[0], ["Median", "29 min", "47 min"]);
+  // Back to every hour, and the table goes away.
+  page.pick("real-hours", "all");
+  assert.equal(page.get("real-clock").hidden, true);
+  assert.equal(page.get("real-clock-rows").children.length, 0);
+  assertOnlyPlainText(page);
+});
+
+test("the page has a tick box for each day of the week, Monday to Friday ticked", () => {
+  const boxes = [...html.matchAll(/<input id="real-day-(\d)" type="checkbox"( checked)? \/>\s*<label for="real-day-\d">([A-Za-z]+)<\/label>/g)];
+  assert.deepEqual(boxes.map((m) => m[3]), ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
+  assert.deepEqual(boxes.map((m) => m[1]), ["0", "1", "2", "3", "4", "5", "6"]);
+  assert.deepEqual(boxes.map((m) => !!m[2]), [true, true, true, true, true, false, false]);
+  assert.match(html, /<div class="checks" role="group" aria-labelledby="real-day-title">/);
+  for (const id of ["real-missed-save", "real-heat-save", "real-trend-save"]) assert.match(html, new RegExp(`<button type="button" id="${id}" class="button" disabled>`));
+  // The new tables are named and sit in a box that can scroll on its own.
+  for (const id of ["real-clock", "real-missed", "real-trend"]) {
+    assert.match(html, new RegExp(`<table id="${id}-table"[^>]* aria-labelledby="${id}-title" aria-describedby="${id}-note">`));
+    assert.match(html, new RegExp(`class="table-wrap" tabindex="0" role="region" aria-labelledby="${id}-title"`));
+  }
+});
+
+test("the leads that missed the target are listed slowest first, 20 on the page and all in the download", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  // Nothing to show or save before a file is loaded.
+  page.get("real-missed-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-missed").hidden, false);
+  assert.equal(page.get("real-missed-count").textContent, "350 of 363 leads missed the 5 min target, which is 96.4%: 346 answered late and 4 never answered.");
+  const shown = () => page.get("real-missed-rows").children.map((row) => row.children.map((cell) => cell.text));
+  const titles = () => page.get("real-missed-head").children[0].children.map((cell) => cell.text);
+  assert.deepEqual(titles(), ["Row", "Response time", "Late by"]);
+  assert.equal(shown().length, 20);
+  // The four leads the sample leaves unanswered come first, by their row in the file.
+  assert.deepEqual(shown().slice(0, 4), [
+    ["76", "Never answered", "Not known"],
+    ["161", "Never answered", "Not known"],
+    ["246", "Never answered", "Not known"],
+    ["302", "Never answered", "Not known"],
+  ]);
+  assert.match(page.get("real-missed-note").textContent, /The first 20 are shown\. The download has all 350\./);
+  assert.match(page.get("real-missed-note").textContent, /counting the header as row 1/);
+
+  // With a group column, each lead carries its value.
+  page.pick("real-group", 4);
+  assert.deepEqual(titles(), ["Row", "owner", "Response time", "Late by"]);
+  assert.match(shown()[0][1], /^Rep [A-E]$/);
+  page.get("real-missed-save").fire("click");
+  assert.equal(page.downloads.length, 1);
+  assert.equal(page.downloads[0].name, "leads-that-missed-target.csv");
+  assert.equal(page.get("real-missed-save-status").textContent, "Saved leads-that-missed-target.csv with 350 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Row in file", "owner", "Status", "Response time (minutes)", "Late by (minutes)"]);
+  assert.equal(file.rows.length, 350);
+  // The page shows the top of the file, in the same order.
+  shown().forEach((row, index) => {
+    assert.equal(file.rows[index][0], row[0]);
+    assert.equal(file.rows[index][1], row[1]);
+  });
+  const waits = file.rows.filter((row) => row[2] === "Answered late").map((row) => Number(row[3]));
+  assert.equal(waits.length, 346);
+  for (let i = 1; i < waits.length; i++) assert.ok(waits[i - 1] >= waits[i]);
+  for (const row of file.rows.filter((line) => line[2] === "Answered late")) {
+    assert.ok(Number(row[3]) > 5);
+    assert.equal(Number(row[4]), Math.round((Number(row[3]) - 5) * 100) / 100);
+  }
+  // Each row number points at that lead in the sample: its own response time column agrees.
+  const sample = parse(sampleText());
+  for (const row of file.rows.filter((line) => line[2] === "Answered late")) assert.equal(sample.rows[Number(row[0]) - 2][6], row[3]);
+  for (const row of file.rows.filter((line) => line[2] === "Never answered")) assert.equal(sample.rows[Number(row[0]) - 2][3], "");
+
+  // The list follows the target and the business hours setting.
+  page.get("targetMinutes").value = "60";
+  page.get("inputs").fire("input");
+  assert.match(page.get("real-missed-count").textContent, /missed the 1 hr target/);
+  assert.equal(page.get("real-missed-save-status").textContent, "");
+  page.pick("real-hours", "business");
+  assert.match(page.get("real-missed-note").textContent, /in business hours time/);
+  page.get("real-missed-save").fire("click");
+  assert.deepEqual(parse(page.downloads[1].text).headers.slice(3), ["Response time (business minutes)", "Late by (business minutes)"]);
+  // With no target there is no list, and nothing to save.
+  page.get("targetMinutes").value = "";
+  page.pick("real-hours", "all");
+  assert.match(page.get("real-missed-count").textContent, /Set a target response time/);
+  assert.equal(page.get("real-missed-save").disabled, true);
+  page.get("real-missed-save").fire("click");
+  assert.equal(page.downloads.length, 2);
+  assertOnlyPlainText(page);
+});
+
+// The text of the made-up sample. The page builds it in one function, which
+// is run here on its own to get the same rows.
+function sampleText() {
+  const { serialize } = require("../csv.js");
+  const vm = require("node:vm");
+  const source = read("app.js");
+  const start = source.indexOf("  function sampleCsv() {");
+  const end = source.indexOf('  byId("real-sample")', start);
+  assert.ok(start > 0 && end > start);
+  const build = vm.runInNewContext("(function () {" + source.slice(start, end) + "return sampleCsv; })()", { window: { SpeedToLeadCsv: { serialize } }, Date, Math });
+  return build();
+}
+
+test("a file where every lead met the target says so and has nothing to download", () => {
+  const page = openPage();
+  page.load("created_at,first_response_at\n2026-03-02 09:00,2026-03-02 09:03\n2026-03-03 09:00,2026-03-03 09:05\n");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-missed-count").textContent, "No lead missed the 5 min target, out of 2 leads checked.");
+  assert.equal(page.get("real-missed-wrap").hidden, true);
+  assert.equal(page.get("real-missed-rows").children.length, 0);
+  assert.equal(page.get("real-missed-save").disabled, true);
+  page.get("real-missed-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+});
+
+test("the day by hour grid shades with class names only and downloads what it shows", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-heat-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-heat-save").disabled, false);
+  const cells = page.get("real-heat-rows").children.flatMap((row) => row.children.slice(1));
+  assert.equal(cells.length, 168);
+  for (const cell of cells) {
+    // Shading is a class from a fixed list. No cell carries a style or a color of its own.
+    assert.match(cell.className, /^heat-(none|[0-5])$/);
+    assert.equal(cell.style, undefined);
+    assert.equal(cell.attributes.style, undefined);
+    assert.equal(cell.children.length, 2);
+    assert.equal(cell.children[1].className, "sr-only");
+    assert.ok(cell.children[1].text.length > 0);
+  }
+  page.get("real-heat-save").fire("click");
+  assert.equal(page.downloads[0].name, "response-time-by-day-and-hour.csv");
+  assert.equal(page.get("real-heat-save-status").textContent, "Saved response-time-by-day-and-hour.csv with 168 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Day", "Hour", "Leads", "Median (minutes)"]);
+  assert.equal(file.rows.length, 168);
+  // Each row of the file is the cell at that day and hour: an empty cell has no median.
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  let leads = 0;
+  file.rows.forEach((row, index) => {
+    const day = Math.floor(index / 24);
+    const hour = index % 24;
+    assert.equal(row[0], days[day]);
+    assert.equal(row[1], String(hour));
+    const cell = page.get("real-heat-rows").children[hour].children[day + 1];
+    assert.equal(row[2] === "0", cell.className === "heat-none");
+    assert.equal(row[3] === "", cell.className === "heat-none");
+    leads += Number(row[2]);
+  });
+  assert.match(page.get("real-heat-note").textContent, new RegExp("^" + leads + " leads placed on the grid"));
+  // The file follows the time zone setting, and is gone when the grid is.
+  page.pick("real-zone", "-300");
+  assert.equal(page.get("real-heat-save-status").textContent, "");
+  page.get("real-heat-save").fire("click");
+  assert.notEqual(page.downloads[1].text, page.downloads[0].text);
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  assert.equal(page.get("real-heat-save").disabled, true);
+  page.get("real-heat-save").fire("click");
+  assert.equal(page.downloads.length, 2);
+  const css = read("style.css");
+  for (let band = 0; band <= 5; band++) assert.match(css, new RegExp(`\\.heat-${band}\\s*\\{`));
+  assertOnlyPlainText(page);
+});
+
+test("the weeks show as a table with a line on the change, and download as shown", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-trend-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  // One column of response times, with the arrival column the page picked.
+  assert.equal(page.get("real-trend").hidden, false);
+  page.pick("real-mode", "stamps");
+  const shown = () => page.get("real-trend-rows").children.map((row) => row.children.map((cell) => cell.text));
+  assert.deepEqual(shown().map((row) => row[0]), ["2026-03-02", "2026-03-09", "2026-03-16", "2026-03-23"]);
+  assert.equal(shown().reduce((sum, row) => sum + Number(row[1]), 0), 363);
+  assert.deepEqual(shown().map((row) => row[4]), ["1", "1", "1", "1"]);
+  assert.match(page.get("real-trend-change").textContent, /^The median went from .+ in the week of 2026-03-02 to .+ in the week of 2026-03-23\.$/);
+  assert.match(page.get("real-trend-note").textContent, /^4 weeks, oldest first\. A week runs Monday to Sunday/);
+  page.get("real-trend-save").fire("click");
+  assert.equal(page.downloads[0].name, "response-time-by-week.csv");
+  assert.equal(page.get("real-trend-save-status").textContent, "Saved response-time-by-week.csv with 4 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Week starting (Monday)", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]);
+  shown().forEach((row, index) => {
+    assert.equal(file.rows[index][0], row[0]);
+    assert.equal(file.rows[index][1], row[1]);
+    assert.equal(file.rows[index][3], row[4]);
+    assert.equal(file.rows[index][5] + "%", row[3]);
+  });
+  // Business hours change the medians, and the note says so.
+  const before = shown().map((row) => row[2]);
+  page.pick("real-hours", "business");
+  assert.notDeepEqual(shown().map((row) => row[2]), before);
+  assert.match(page.get("real-trend-note").textContent, /Medians are in business hours time\./);
+  // With no arrival column there are no weeks and nothing to save.
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  assert.equal(page.get("real-trend").hidden, true);
+  assert.equal(page.get("real-trend-save").disabled, true);
+  page.get("real-trend-save").fire("click");
+  assert.equal(page.downloads.length, 1);
+  // A column that holds no dates gives a plain message.
+  page.pick("real-when", 0);
+  assert.equal(page.get("real-trend").hidden, false);
+  assert.match(page.get("real-trend-change").textContent, /No dates in that column could be read/);
+  assert.equal(page.get("real-trend-save").disabled, true);
+  assertOnlyPlainText(page);
+});
+
+test("hostile file text in the new tables and downloads stays plain text", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  const formulas = hostile.concat(["+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "=cmd|' /C calc'!A0"]);
+  const rows = [["=owner" + hostile[0] + "MARK", "created_at" + hostile[2], "first_response_at"]];
+  for (let day = 2; day <= 15; day++) rows.push(["okMARK", `2026-03-${String(day).padStart(2, "0")} 10:00`, `2026-03-${String(day).padStart(2, "0")} 10:30`]);
+  formulas.forEach((text, index) => rows.push([text + "MARK", "2026-03-02 09:00", "2026-03-02 09:3" + (index % 10)]));
+  hostile.forEach((text) => rows.push(["okMARK", text, text]));
+  rows.push(["=never()MARK", "2026-03-03 09:00", ""]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 0);
+  page.pick("real-hours", "business");
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = true;
+  page.pick("real-days", "custom");
+  assert.equal(page.get("real-missed").hidden, false);
+  // The group values are on the page only as the text of table cells.
+  const cells = page.get("real-missed-rows").children.map((row) => row.children[1]);
+  assert.ok(cells.length > 0);
+  for (const cell of cells) {
+    assert.equal(cell.tagName, "td");
+    assert.equal(cell.children.length, 0);
+  }
+  assert.equal(page.get("real-missed-head").children[0].children[1].text, "=owner" + hostile[0] + "MARK");
+  page.pick("real-days", "all");
+  for (const id of ["real-missed-save", "real-heat-save", "real-trend-save"]) page.get(id).fire("click");
+  assert.equal(page.downloads.length, 3);
+  for (const file of page.downloads) {
+    assert.match(file.name, /^(leads-that-missed-target|response-time-by-day-and-hour|response-time-by-week)\.csv$/);
+    assert.match(file.link.href, /^blob:/);
+    assert.equal(file.text.charCodeAt(0), 0xfeff);
+    const back = parse(file.text);
+    assert.equal(back.ok, true);
+    for (const row of [back.headers].concat(back.rows)) {
+      for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/, `${JSON.stringify(cell)} could run as a formula`);
+    }
+  }
+  const missed = parse(page.downloads[0].text);
+  assert.equal(missed.headers[1], "'=owner" + hostile[0] + "MARK");
+  const names = missed.rows.map((row) => row[1]);
+  assert.ok(names.includes("'=HYPERLINK(\"http://example.invalid\")MARK"));
+  assert.ok(names.includes("'+1+1MARK"));
+  assert.ok(names.includes("'@SUM(A1)MARK"));
+  assert.ok(names.includes("'=never()MARK"));
+  assert.ok(names.includes("__proto__MARK"));
+  // Only the missed list holds text from the file. The grid and the weeks are the page's own words, dates, and numbers.
+  for (const file of page.downloads.slice(1)) assert.ok(!file.text.includes("MARK"));
+  assertOnlyPlainText(page, "MARK");
+  assert.equal({}.polluted, undefined);
+});
+
+test("a 200,000 row file fills the missed list and the weeks quickly, and the downloads have every row", () => {
+  const page = openPage();
+  page.load(bigFile());
+  const start = Date.now();
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 3);
+  page.pick("real-hours", "business");
+  const pickMs = Date.now() - start;
+  assert.equal(page.get("real-missed-rows").children.length, 20);
+  assert.equal(page.get("real-trend-rows").children.length, 5);
+  assert.equal(page.get("real-clock-rows").children.length, 4);
+  const again = Date.now();
+  for (const id of ["real-missed-save", "real-heat-save", "real-trend-save"]) page.get(id).fire("click");
+  const saveMs = Date.now() - again;
+  const missed = Number(page.get("real-missed-count").textContent.split(" ")[0].replace(/,/g, ""));
+  assert.ok(missed > 20);
+  assert.equal(page.downloads[0].text.split("\r\n").length, missed + 1);
+  assert.equal(page.downloads[1].text.split("\r\n").length, 169);
+  assert.equal(page.downloads[2].text.split("\r\n").length, 6);
+  assert.ok(pickMs < 15000, `three changes took ${pickMs} ms`);
+  assert.ok(saveMs < 5000, `three downloads took ${saveMs} ms`);
 });

@@ -747,6 +747,46 @@ details + details,
   overflow-wrap: anywhere;
 }
 
+/* Business hours beside clock time, the leads that missed the target, and the weeks. */
+#real-clock,
+#real-missed,
+#real-trend {
+  margin-top: 1.5rem;
+}
+
+#real-clock {
+  margin-bottom: 1rem;
+}
+
+/* The work day tick boxes wrap onto as many lines as the screen needs. */
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+}
+
+.check input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.check label {
+  margin: 0;
+}
+
 /* The panels under the calculator: each has its own inputs and its own answer. */
 #extras {
   margin-top: 1.5rem;
@@ -792,4 +832,10 @@ details + details,
 
 .panel #staff-hours-note {
   margin-top: 0.75rem;
+}
+
+/* A week's date stays on one line. */
+#real-trend-table th:first-child {
+  overflow-wrap: normal;
+  white-space: nowrap;
 }

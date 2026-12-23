@@ -723,7 +723,11 @@
 
   // The day by hour grid. Every cell carries its figure as text, so the
   // shading is never the only way to read it.
+  var lastGrid = null;
   function renderHeat(values, column, dayFirst) {
+    lastGrid = null;
+    byId("real-heat-save").disabled = true;
+    byId("real-heat-save-status").textContent = "";
     var options = { offsetMinutes: realZone };
     // With two timestamps, both columns settle the date order together.
     if (typeof dayFirst === "boolean") options.dayFirst = dayFirst;
@@ -809,6 +813,8 @@
       item.appendChild(make("span", "", band));
       legend.appendChild(item);
     });
+    lastGrid = grid;
+    byId("real-heat-save").disabled = false;
     byId("real-heat").hidden = false;
   }
 
@@ -869,17 +875,36 @@
     };
   }
 
+  // "Monday to Friday", "every day", or the days by name.
+  var DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  function dayList(days) {
+    var names = DAY_NAMES.filter(function (name, index) {
+      return days[index];
+    });
+    if (names.length === 7) return "every day";
+    if (names.length === 5 && !days[5] && !days[6]) return "Monday to Friday";
+    if (names.length === 0) return "no days yet";
+    if (names.length === 1) return names[0] + " only";
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
   // Two timestamps: the page works out each response time itself.
   function readStamps() {
     var created = Number(byId("real-created").value);
     var responded = Number(byId("real-responded").value);
     var business = byId("real-hours").value === "business";
-    var weekdays = byId("real-days").value !== "all";
+    var choice = byId("real-days").value;
+    var custom = choice === "custom";
+    var days = DAY_NAMES.map(function (name, index) {
+      return custom ? byId("real-day-" + index).checked === true : choice === "all" || index < 5;
+    });
     var open = Number(byId("real-open").value);
     var close = Number(byId("real-close").value);
     byId("real-hours-fields").hidden = !business;
+    byId("real-day-fields").hidden = !business || !custom;
+    var counted = hourName(open) + " to " + hourName(close) + ", " + dayList(days);
     byId("real-hours-help").textContent = business
-      ? "Only time from " + hourName(open) + " to " + hourName(close) + ", " + (weekdays ? "Monday to Friday" : "every day") +
+      ? "Only time from " + counted +
         ", counts. A lead that arrives at night starts its clock when those hours next open, so a reply 10 minutes after " +
         "opening counts as 10 minutes, however long the night was. A lead that is created and answered outside those hours " +
         "counts as 1 minute, the shortest time this tool uses."
@@ -891,12 +916,13 @@
         return { created: cellText(row, created), responded: cellText(row, responded) };
       }),
       business
-        ? { hours: { start: open, end: close, weekdaysOnly: weekdays }, offsetMinutes: realZone }
+        ? { hours: { start: open, end: close, days: days }, offsetMinutes: realZone }
         : { offsetMinutes: realZone },
     );
     if (!times.ok) return { message: times.message };
     times.whenColumn = created;
     times.business = business;
+    times.counted = counted;
     return times;
   }
 
@@ -976,6 +1002,170 @@
         : "");
   }
 
+  // With business hours on, the same leads measured both ways, side by side.
+  function renderClock(read, stats, target, decay) {
+    var box = byId("real-clock");
+    var body = byId("real-clock-rows");
+    body.textContent = "";
+    box.hidden = true;
+    if (!read || !read.business || !stats || !read.clock) return;
+    var clock = window.SpeedToLead.responseStats(read.clock, target, decay);
+    if (!clock.ok) return;
+    addRow(body, ["Median", duration(stats.median), duration(clock.median)]);
+    addRow(body, ["Average", duration(stats.mean), duration(clock.mean)]);
+    addRow(body, ["Slowest tenth start at", duration(stats.p90), duration(clock.p90)]);
+    if (isFinite(target))
+      addRow(body, ["Answered within " + duration(target), percent(stats.withinTarget * 100), percent(clock.withinTarget * 100)]);
+    byId("real-clock-note").textContent =
+      "Both columns cover the same " + leadWord(stats.count) + ", every one with a first response. Business hours counts only " +
+      read.counted + ". By the clock counts every minute between the two timestamps, nights and days off included. " +
+      "The summary above and the tables below use business hours time.";
+    box.hidden = false;
+  }
+
+  // Every lead that missed the target, slowest first. The page shows the top
+  // 20 and the download has them all. A value from the file is only ever
+  // placed in a cell as plain text.
+  var lastMissed = null;
+  function missedRecords(read, column) {
+    return realFile.rows.map(function (row, index) {
+      return { minutes: read.minutes[index], never: read.never[index], group: column >= 0 ? cellText(row, column) : "" };
+    });
+  }
+
+  function renderMissed(read, stamps) {
+    var box = byId("real-missed");
+    var body = byId("real-missed-rows");
+    var head = byId("real-missed-head");
+    lastMissed = null;
+    box.hidden = true;
+    body.textContent = "";
+    head.textContent = "";
+    byId("real-missed-save").disabled = true;
+    byId("real-missed-save-status").textContent = "";
+    if (!realFile || !read) return;
+    var column = Number(byId("real-group").value);
+    if (!(column >= 0) || !(column < realFile.headers.length)) column = -1;
+    var target = numberFrom("targetMinutes");
+    var list = window.SpeedToLead.missedTarget(missedRecords(read, column), { targetMinutes: target, grouped: column >= 0 });
+    var line = byId("real-missed-count");
+    var note = byId("real-missed-note");
+    box.hidden = false;
+    byId("real-missed-wrap").hidden = !list.ok || list.missed === 0;
+    if (!list.ok) {
+      line.textContent = list.message;
+      note.textContent = "";
+      return;
+    }
+    var business = !!(stamps && read.business);
+    line.textContent =
+      list.missed === 0
+        ? "No lead missed the " + duration(target) + " target, out of " + leadWord(list.counted) + " checked."
+        : count.format(list.missed) + " of " + leadWord(list.counted) + " missed the " + duration(target) + " target, which is " +
+          percent(list.share * 100) + ": " + count.format(list.late) + " answered late and " + count.format(list.never) + " never answered.";
+    note.textContent =
+      (list.missed === 0
+        ? ""
+        : "Slowest first. A lead that was never answered has no response time, so those come first, in the order of the file." +
+          (list.rest > 0
+            ? " The first " + count.format(list.rows.length) + " are shown. The download has all " + count.format(list.missed) + "."
+            : "") +
+          " Row is the row in the file, counting the header as row 1, as a spreadsheet shows it. Blank lines in the file are not counted." +
+          (business ? " Response times and minutes late are in business hours time." : "") +
+          (stamps ? "" : " With one column of response times, a blank response time counts as never answered.")) +
+      (list.skipped > 0
+        ? " " + leadWord(list.skipped, true) + " left out because " + (list.skipped === 1 ? "its" : "their") +
+          " response time could not be worked out."
+        : "");
+    if (list.missed === 0) return;
+    var titles = ["Row"];
+    if (list.grouped) {
+      var header = realFile.headers[column];
+      titles.push(header.length > 60 ? header.slice(0, 60) + "..." : header);
+    }
+    var top = make("tr");
+    titles.concat(["Response time", "Late by"]).forEach(function (title) {
+      var cell = make("th", "", title);
+      cell.scope = "col";
+      top.appendChild(cell);
+    });
+    head.appendChild(top);
+    list.rows.forEach(function (item) {
+      var cells = [count.format(item.row)];
+      if (list.grouped) cells.push(item.group);
+      addRow(body, cells.concat(item.never ? ["Never answered", "Not known"] : [duration(item.minutes), duration(item.late)]));
+    });
+    lastMissed = { read: read, column: column, target: target, business: business };
+    byId("real-missed-save").disabled = false;
+  }
+
+  // Response times week by week, by the week each lead arrived.
+  var lastTrend = null;
+  function trendRecords(read, column) {
+    return realFile.rows.map(function (row, index) {
+      return { when: cellText(row, column), minutes: read.minutes[index], never: read.never[index] };
+    });
+  }
+
+  function renderTrend(read, column, dayFirst) {
+    var box = byId("real-trend");
+    var body = byId("real-trend-rows");
+    lastTrend = null;
+    box.hidden = true;
+    body.textContent = "";
+    byId("real-trend-save").disabled = true;
+    byId("real-trend-save-status").textContent = "";
+    if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length)) return;
+    var target = numberFrom("targetMinutes");
+    var options = { targetMinutes: target, offsetMinutes: realZone };
+    if (typeof dayFirst === "boolean") options.dayFirst = dayFirst;
+    var trend = window.SpeedToLead.weeklyTrend(trendRecords(read, column), options);
+    var line = byId("real-trend-change");
+    var note = byId("real-trend-note");
+    box.hidden = false;
+    byId("real-trend-wrap").hidden = !trend.ok;
+    if (!trend.ok) {
+      line.textContent = trend.message;
+      note.textContent = "";
+      return;
+    }
+    trend.weeks.forEach(function (week) {
+      addRow(body, [
+        week.start,
+        count.format(week.leads),
+        week.median === null ? (week.leads === 0 ? "No leads" : "None answered") : duration(week.median),
+        week.withinTarget === null ? (week.leads === 0 ? "No leads" : "No target") : percent(week.withinTarget * 100),
+        count.format(week.never),
+      ]);
+    });
+    var answered = trend.weeks.filter(function (week) {
+      return week.median !== null;
+    });
+    var from = answered[0];
+    var to = answered[answered.length - 1];
+    line.textContent =
+      answered.length < 2
+        ? "The file has answered leads in fewer than two weeks, so there is no change to read yet."
+        : "The median went from " + duration(from.median) + " in the week of " + from.start + " to " + duration(to.median) +
+          " in the week of " + to.start + ".";
+    note.textContent =
+      count.format(trend.total) + (trend.total === 1 ? " week" : " weeks") + ", oldest first. A week runs Monday to Sunday and a lead " +
+      "counts in the week it arrived. The first and the last week may not be full weeks." +
+      (trend.total > trend.weeks.length
+        ? " The latest " + count.format(trend.weeks.length) + " weeks are shown. The download has every week."
+        : "") +
+      (isFinite(target)
+        ? " Within target is the share of all of a week's leads answered within " + duration(target) +
+          ", so a lead that was never answered counts as missed."
+        : "") +
+      (read.business ? " Medians are in business hours time." : "") +
+      (trend.badDates > 0 ? " " + leadWord(trend.badDates, true) + " left off because the arrival date could not be read." : "") +
+      (trend.dayFirst ? " Dates were read as day first." : "") +
+      zoneNote();
+    lastTrend = { read: read, column: column, options: options };
+    byId("real-trend-save").disabled = false;
+  }
+
   // Leads in each response time bucket, as a table and as bars. `never` is
   // the number of leads never answered, or null when that is not known.
   var lastBuckets = null;
@@ -1027,6 +1217,9 @@
       renderHeat([], -1);
       renderGroups(null);
       renderBuckets(null);
+      renderClock(null);
+      renderMissed(null);
+      renderTrend(null, -1);
       renderStaffHours();
       return;
     }
@@ -1046,6 +1239,9 @@
       renderHeat([], -1);
       renderGroups(null);
       renderBuckets(null);
+      renderClock(null);
+      renderMissed(null);
+      renderTrend(null, -1);
       byId("real-result").textContent = read.message;
       return;
     }
@@ -1053,8 +1249,11 @@
     renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined);
     renderGroups(read, stamps);
     renderBuckets(values, stamps ? read.neverAnswered : null);
+    renderMissed(read, stamps);
+    renderTrend(read, read.whenColumn, stamps ? read.dayFirst : undefined);
     var target = numberFrom("targetMinutes");
     var stats = window.SpeedToLead.responseStats(values, target, numberFrom("decay"));
+    renderClock(stamps ? read : null, stats.ok ? stats : null, target, numberFrom("decay"));
     if (!stats.ok) {
       byId("real-result").textContent = stamps
         ? "No response times could be worked out from those two columns." + stampNote(read)
@@ -1073,7 +1272,8 @@
       "." + (stamps ? stampNote(read) : "") +
       " Median " + duration(stats.median) + ". Average " + duration(stats.mean) + ". Slowest tenth start at " + duration(stats.p90) +
       (isFinite(target) ? ". " + percent(stats.withinTarget * 100) + " " + (stamps ? "of answered leads " : "") + "were answered within your target" : "") +
-      ". The one response time that converts the same as this mix: " + duration(stats.effectiveMinutes) + ".";
+      ". The one response time that converts the same as this mix: " + duration(stats.effectiveMinutes) + "." +
+      (stamps && read.business ? " These figures are in business hours time. The table below sets them beside clock time." : "");
   }
 
   // Reads CSV text into the response time tools and guesses the columns.
@@ -1263,6 +1463,33 @@
   byId("staff-hours-save").addEventListener("click", function () {
     if (!lastStaffPlan) return;
     saveCsv(window.SpeedToLead.staffingExport(lastStaffPlan), "staffing-by-hour.csv", "staff-hours-save-status");
+  });
+  byId("real-missed-save").addEventListener("click", function () {
+    if (!lastMissed || !realFile) return;
+    // The page shows the first 20 leads. The file has them all.
+    var list = window.SpeedToLead.missedTarget(missedRecords(lastMissed.read, lastMissed.column), {
+      targetMinutes: lastMissed.target,
+      grouped: lastMissed.column >= 0,
+      limit: MAX_ROWS,
+    });
+    if (!list.ok) return;
+    var rows = window.SpeedToLead.missedExport(list, lastMissed.column >= 0 ? realFile.headers[lastMissed.column] : "", lastMissed.business);
+    saveCsv(rows, "leads-that-missed-target.csv", "real-missed-save-status");
+  });
+  byId("real-heat-save").addEventListener("click", function () {
+    if (!lastGrid) return;
+    saveCsv(window.SpeedToLead.gridExport(lastGrid), "response-time-by-day-and-hour.csv", "real-heat-save-status");
+  });
+  byId("real-trend-save").addEventListener("click", function () {
+    if (!lastTrend || !realFile) return;
+    // The page shows the latest 26 weeks. The file has them all.
+    var options = { limit: MAX_ROWS };
+    Object.keys(lastTrend.options).forEach(function (key) {
+      options[key] = lastTrend.options[key];
+    });
+    var trend = window.SpeedToLead.weeklyTrend(trendRecords(lastTrend.read, lastTrend.column), options);
+    if (!trend.ok) return;
+    saveCsv(window.SpeedToLead.trendExport(trend), "response-time-by-week.csv", "real-trend-save-status");
   });
 
   // "Work it out from your own data": derive the decay figure from two lead groups.

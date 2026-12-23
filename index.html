@@ -197,7 +197,41 @@
                       <select id="real-days">
                         <option value="weekdays">Monday to Friday</option>
                         <option value="all">Every day</option>
+                        <option value="custom">Pick the days</option>
                       </select>
+                    </div>
+                    <div id="real-day-fields" hidden>
+                      <p class="help" id="real-day-title">Work days</p>
+                      <div class="checks" role="group" aria-labelledby="real-day-title">
+                        <div class="check">
+                          <input id="real-day-0" type="checkbox" checked />
+                          <label for="real-day-0">Monday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-1" type="checkbox" checked />
+                          <label for="real-day-1">Tuesday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-2" type="checkbox" checked />
+                          <label for="real-day-2">Wednesday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-3" type="checkbox" checked />
+                          <label for="real-day-3">Thursday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-4" type="checkbox" checked />
+                          <label for="real-day-4">Friday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-5" type="checkbox" />
+                          <label for="real-day-5">Saturday</label>
+                        </div>
+                        <div class="check">
+                          <input id="real-day-6" type="checkbox" />
+                          <label for="real-day-6">Sunday</label>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <p class="help" id="real-hours-help" aria-live="polite"></p>
@@ -256,6 +290,22 @@
                 </div>
               </div>
               <p id="real-result" class="help" aria-live="polite"></p>
+              <div id="real-clock" hidden>
+                <h3 id="real-clock-title">Business hours time beside clock time</h3>
+                <div class="table-wrap" tabindex="0" role="region" aria-labelledby="real-clock-title">
+                  <table id="real-clock-table" aria-labelledby="real-clock-title" aria-describedby="real-clock-note">
+                    <thead>
+                      <tr>
+                        <th scope="col">Measure</th>
+                        <th scope="col">Business hours</th>
+                        <th scope="col">By the clock</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-clock-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-clock-note"></p>
+              </div>
               <button type="button" id="real-apply" class="button" disabled>Use as today's response time</button>
               <div id="real-groups" hidden>
                 <h3 id="real-groups-title">Response time by group</h3>
@@ -279,6 +329,21 @@
                   <span id="real-groups-save-status" class="help" role="status"></span>
                 </div>
               </div>
+              <div id="real-missed" hidden>
+                <h3 id="real-missed-title">Leads that missed the target</h3>
+                <p id="real-missed-count" class="heat-slowest" aria-live="polite"></p>
+                <div id="real-missed-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-missed-title">
+                  <table id="real-missed-table" class="groups" aria-labelledby="real-missed-title" aria-describedby="real-missed-note">
+                    <thead id="real-missed-head"></thead>
+                    <tbody id="real-missed-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-missed-note"></p>
+                <div class="downloads">
+                  <button type="button" id="real-missed-save" class="button" disabled>Download missed leads as CSV</button>
+                  <span id="real-missed-save-status" class="help" role="status"></span>
+                </div>
+              </div>
               <div id="real-heat" hidden>
                 <h3 id="real-heat-title">Median response time by day and hour</h3>
                 <p id="real-heat-slowest" class="heat-slowest" aria-live="polite"></p>
@@ -293,8 +358,35 @@
                   cell had no leads. Stronger shading means slower:
                 </p>
                 <ul id="real-heat-legend" class="heat-legend"></ul>
+                <div class="downloads">
+                  <button type="button" id="real-heat-save" class="button" disabled>Download grid as CSV</button>
+                  <span id="real-heat-save-status" class="help" role="status"></span>
+                </div>
               </div>
               <p id="real-heat-note" class="help" aria-live="polite" hidden></p>
+              <div id="real-trend" hidden>
+                <h3 id="real-trend-title">Response time week by week</h3>
+                <p id="real-trend-change" class="heat-slowest" aria-live="polite"></p>
+                <div id="real-trend-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-trend-title">
+                  <table id="real-trend-table" class="groups" aria-labelledby="real-trend-title" aria-describedby="real-trend-note">
+                    <thead>
+                      <tr>
+                        <th scope="col">Week starting</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Median</th>
+                        <th scope="col">Within target</th>
+                        <th scope="col">Never answered</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-trend-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-trend-note"></p>
+                <div class="downloads">
+                  <button type="button" id="real-trend-save" class="button" disabled>Download weeks as CSV</button>
+                  <span id="real-trend-save-status" class="help" role="status"></span>
+                </div>
+              </div>
             </details>
           </fieldset>
 
