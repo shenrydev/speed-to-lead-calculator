@@ -974,15 +974,19 @@
     }
     lastGroups = { read: read, column: column, target: target };
     byId("real-groups-save").disabled = false;
-    split.groups.forEach(function (group) {
-      addRow(body, [
+    var shown = split.groups.map(function (group) {
+      return [
         group.label,
         count.format(group.leads),
         group.median === null ? "None answered" : duration(group.median),
         group.withinTarget === null ? "No target" : percent(group.withinTarget * 100),
         count.format(group.never),
-      ]);
+      ];
     });
+    shown.forEach(function (cells) {
+      addRow(body, cells);
+    });
+    realView.groups = { header: header, rows: shown, total: split.total };
     note.textContent =
       count.format(split.total) + (split.total === 1 ? " value" : " values") + " in this column, slowest median first." +
       (split.rest.groups > 0
@@ -1011,11 +1015,17 @@
     if (!read || !read.business || !stats || !read.clock) return;
     var clock = window.SpeedToLead.responseStats(read.clock, target, decay);
     if (!clock.ok) return;
-    addRow(body, ["Median", duration(stats.median), duration(clock.median)]);
-    addRow(body, ["Average", duration(stats.mean), duration(clock.mean)]);
-    addRow(body, ["Slowest tenth start at", duration(stats.p90), duration(clock.p90)]);
+    var shown = [
+      ["Median", duration(stats.median), duration(clock.median)],
+      ["Average", duration(stats.mean), duration(clock.mean)],
+      ["Slowest tenth start at", duration(stats.p90), duration(clock.p90)],
+    ];
     if (isFinite(target))
-      addRow(body, ["Answered within " + duration(target), percent(stats.withinTarget * 100), percent(clock.withinTarget * 100)]);
+      shown.push(["Answered within " + duration(target), percent(stats.withinTarget * 100), percent(clock.withinTarget * 100)]);
+    shown.forEach(function (cells) {
+      addRow(body, cells);
+    });
+    realView.clock = shown;
     byId("real-clock-note").textContent =
       "Both columns cover the same " + leadWord(stats.count) + ", every one with a first response. Business hours counts only " +
       read.counted + ". By the clock counts every minute between the two timestamps, nights and days off included. " +
@@ -1063,6 +1073,7 @@
         ? "No lead missed the " + duration(target) + " target, out of " + leadWord(list.counted) + " checked."
         : count.format(list.missed) + " of " + leadWord(list.counted) + " missed the " + duration(target) + " target, which is " +
           percent(list.share * 100) + ": " + count.format(list.late) + " answered late and " + count.format(list.never) + " never answered.";
+    realView.missed = { line: line.textContent, never: count.format(list.never), missed: list.missed, business: business, titles: [], rows: [] };
     note.textContent =
       (list.missed === 0
         ? ""
@@ -1090,10 +1101,13 @@
       top.appendChild(cell);
     });
     head.appendChild(top);
+    realView.missed.titles = titles.concat(["Response time", "Late by"]);
     list.rows.forEach(function (item) {
       var cells = [count.format(item.row)];
       if (list.grouped) cells.push(item.group);
-      addRow(body, cells.concat(item.never ? ["Never answered", "Not known"] : [duration(item.minutes), duration(item.late)]));
+      cells = cells.concat(item.never ? ["Never answered", "Not known"] : [duration(item.minutes), duration(item.late)]);
+      addRow(body, cells);
+      realView.missed.rows.push(cells);
     });
     lastMissed = { read: read, column: column, target: target, business: business };
     byId("real-missed-save").disabled = false;
@@ -1129,14 +1143,17 @@
       note.textContent = "";
       return;
     }
-    trend.weeks.forEach(function (week) {
-      addRow(body, [
+    var shown = trend.weeks.map(function (week) {
+      return [
         week.start,
         count.format(week.leads),
         week.median === null ? (week.leads === 0 ? "No leads" : "None answered") : duration(week.median),
         week.withinTarget === null ? (week.leads === 0 ? "No leads" : "No target") : percent(week.withinTarget * 100),
         count.format(week.never),
-      ]);
+      ];
+    });
+    shown.forEach(function (cells) {
+      addRow(body, cells);
     });
     var answered = trend.weeks.filter(function (week) {
       return week.median !== null;
@@ -1162,6 +1179,7 @@
       (trend.badDates > 0 ? " " + leadWord(trend.badDates, true) + " left off because the arrival date could not be read." : "") +
       (trend.dayFirst ? " Dates were read as day first." : "") +
       zoneNote();
+    realView.trend = { rows: shown, total: trend.total, line: line.textContent, business: !!read.business };
     lastTrend = { read: read, column: column, options: options };
     byId("real-trend-save").disabled = false;
   }
@@ -1203,8 +1221,12 @@
   var realFile = null;
   var realStats = null;
   var realInputs = "";
+  // What the file tools last showed, kept as the text on the page so the
+  // Markdown summary repeats the page exactly.
+  var realView = {};
   function renderReal() {
     realStats = null;
+    realView = {};
     realInputs = numberFrom("targetMinutes") + "|" + numberFrom("decay");
     byId("real-apply").disabled = true;
     byId("real-tools").hidden = !realFile;
@@ -1261,6 +1283,22 @@
       return;
     }
     realStats = stats;
+    realView.stats = {
+      sample: !!realFile.sample,
+      rows: count.format(realFile.rows.length),
+      counted: count.format(stats.count),
+      skipped: !stamps && stats.skipped > 0 ? count.format(stats.skipped) : "",
+      never: stamps ? count.format(read.neverAnswered) : "",
+      median: duration(stats.median),
+      mean: duration(stats.mean),
+      p90: duration(stats.p90),
+      target: isFinite(target) ? duration(target) : "",
+      within: isFinite(target) ? percent(stats.withinTarget * 100) : "",
+      stamps: stamps,
+      business: !!(stamps && read.business),
+      hours: stamps && read.business ? read.counted : "",
+      zone: realZone === null ? "" : window.SpeedToLead.offsetLabel(realZone),
+    };
     byId("real-apply").disabled = false;
     byId("real-result").textContent =
       (realFile.sample ? "Made-up sample. " : "") +
@@ -1523,6 +1561,157 @@
 
   byId("copy-summary").addEventListener("click", function () {
     if (lastSummary) copyText(lastSummary, "Summary copied.");
+  });
+
+  // The Markdown summary repeats what is on the page: the calculator's
+  // figures when the form is valid, and the lead file's figures when a file
+  // or the sample is loaded. summary.js escapes every value.
+  function markdownModel() {
+    var sections = [];
+    if (lastInput && lastResult) {
+      var slower = lastResult.monthlyGap < 0;
+      var items = [
+        ["Response time today", duration(lastInput.currentMinutes)],
+        ["Target response time", duration(lastInput.targetMinutes)],
+        [slower ? "Revenue lost per year" : "Revenue gap per year", money.format(Math.abs(lastResult.annualGap))],
+        ["Per month", money.format(Math.abs(lastResult.monthlyGap))],
+        ["Extra deals per month", (Math.round(lastResult.extraDealsPerMonth * 10) / 10).toString()],
+        ["Conversion today", percent(lastResult.current.conversionRate)],
+        ["Conversion at target", percent(lastResult.target.conversionRate)],
+      ];
+      if (lastCosts && lastCosts.ok && (lastCosts.oneTime > 0 || lastCosts.monthly > 0)) {
+        items.push(["Net gain per month after costs", signedMoney(lastCosts.netMonthly)]);
+        items.push(["First-year net", signedMoney(lastCosts.firstYearNet)]);
+        items.push(["Payback", byId("paybackMonths").textContent]);
+      }
+      var notes = [];
+      if (lastFinder) notes.push(lastFinder + ".");
+      if (lastStaffing) notes.push(lastStaffing + ".");
+      notes.push(
+        "Based on " + count.format(Math.round(lastInput.leadsPerMonth)) + " leads a month, a " + lastInput.closeRate + "% close rate, a " +
+          money.format(lastInput.dealValue) + " average deal, and an assumed " + lastInput.decay +
+          "% conversion loss each time response time doubles.",
+      );
+      sections.push({
+        heading: "Revenue estimate",
+        items: items,
+        tables: lastSegments
+          ? [
+              {
+                caption: "Where the gap comes from, per year",
+                headers: ["Group", "Leads", "Response time", "Gap per year"],
+                rows: lastSegments.map(function (part) {
+                  return [part.name, count.format(Math.round(part.leads)), duration(part.minutes), signedMoney(part.monthlyGap * 12)];
+                }),
+              },
+            ]
+          : [],
+        notes: notes,
+      });
+    }
+    var stats = realView.stats;
+    if (realFile && stats) {
+      var facts = [];
+      if (stats.target) facts.push(["Target", stats.target]);
+      if (stats.stamps) facts.push(["Time counted", stats.business ? "business hours, " + stats.hours : "by the clock, every minute"]);
+      if (stats.zone) facts.push(["Times moved to", stats.zone]);
+      facts.push(["Leads read", stats.rows]);
+      facts.push([stats.stamps ? "Response times worked out" : "Leads with a response time", stats.counted]);
+      if (stats.skipped) facts.push(["Skipped as blank or not a number", stats.skipped]);
+      facts.push(["Median response time", stats.median]);
+      facts.push(["Average response time", stats.mean]);
+      facts.push(["Slowest tenth start at", stats.p90]);
+      if (stats.within) facts.push([(stats.stamps ? "Answered leads within " : "Leads answered within ") + stats.target, stats.within]);
+      if (stats.never) facts.push(["Never answered", stats.never]);
+      else if (realView.missed) facts.push(["Never answered", realView.missed.never]);
+      var tables = [];
+      var fileNotes = [];
+      if (realView.clock)
+        tables.push({
+          caption: "Business hours time beside clock time",
+          headers: ["Measure", "Business hours", "By the clock"],
+          rows: realView.clock,
+        });
+      if (realView.missed) {
+        facts.push(["Missed the target", realView.missed.line]);
+        var slowest = realView.missed.rows.slice(0, 5);
+        if (slowest.length)
+          tables.push({
+            caption: "Leads that missed the target, slowest first" + (realView.missed.business ? ", in business hours time" : ""),
+            headers: realView.missed.titles,
+            rows: slowest,
+            more:
+              realView.missed.missed > slowest.length
+                ? "Showing " + slowest.length + " of " + count.format(realView.missed.missed) + " leads that missed the target. Row is the row in the file."
+                : "",
+          });
+      }
+      if (realView.groups) {
+        var groups = realView.groups.rows.slice(0, 10);
+        var header = realView.groups.header;
+        tables.push({
+          caption: "Response time by " + (header.length > 60 ? header.slice(0, 60) + "..." : header) + ", slowest median first",
+          headers: ["Value", "Leads", "Median", "Within target", "Never answered"],
+          rows: groups,
+          more: realView.groups.total > groups.length ? "Showing " + groups.length + " of " + count.format(realView.groups.total) + " values." : "",
+        });
+      }
+      if (realView.trend) {
+        tables.push({
+          caption: "Week by week" + (realView.trend.business ? ", medians in business hours time" : ""),
+          headers: ["Week starting", "Leads", "Median", "Within target", "Never answered"],
+          rows: realView.trend.rows,
+          more:
+            realView.trend.total > realView.trend.rows.length
+              ? "Showing the latest " + realView.trend.rows.length + " of " + count.format(realView.trend.total) + " weeks."
+              : "",
+        });
+        fileNotes.push(realView.trend.line);
+      }
+      sections.push({ heading: stats.sample ? "Lead file (made-up sample)" : "Lead file", items: facts, tables: tables, notes: fileNotes });
+    }
+    return sections.length ? { title: "Speed-to-lead summary", sections: sections } : null;
+  }
+
+  // Puts the Markdown on the clipboard. When the browser has no clipboard, or
+  // refuses, the text is shown in a read-only box, selected, to copy by hand.
+  function copyMarkdown(statusId, boxId) {
+    var status = byId(statusId);
+    var box = byId(boxId);
+    var area = byId(boxId + "-text");
+    var model = markdownModel();
+    box.hidden = true;
+    area.value = "";
+    if (!model) {
+      status.textContent = "Nothing to copy yet. Fix the inputs marked above, or load a lead file.";
+      return;
+    }
+    var text = window.SpeedToLeadSummary.buildMarkdown(model);
+    function done() {
+      status.textContent = "Copied. The Markdown summary is on the clipboard.";
+    }
+    function fallback() {
+      area.value = text;
+      box.hidden = false;
+      status.textContent = "Not copied. The clipboard is not available, so the summary is in the box below.";
+      try {
+        area.focus();
+        area.select();
+      } catch (error) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } catch (error) {
+        fallback();
+      }
+    } else fallback();
+  }
+  byId("copy-markdown").addEventListener("click", function () {
+    copyMarkdown("copy-markdown-status", "copy-markdown-box");
+  });
+  byId("real-markdown").addEventListener("click", function () {
+    copyMarkdown("real-markdown-status", "real-markdown-box");
   });
 
   byId("inputs").addEventListener("input", render);

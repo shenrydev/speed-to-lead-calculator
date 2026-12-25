@@ -290,6 +290,14 @@
                 </div>
               </div>
               <p id="real-result" class="help" aria-live="polite"></p>
+              <div class="downloads">
+                <button type="button" id="real-markdown" class="button">Copy summary as Markdown</button>
+                <span id="real-markdown-status" class="help" role="status"></span>
+              </div>
+              <div id="real-markdown-box" class="copy-box" hidden>
+                <label for="real-markdown-box-text">Select all of this text and copy it.</label>
+                <textarea id="real-markdown-box-text" rows="8" readonly spellcheck="false"></textarea>
+              </div>
               <div id="real-clock" hidden>
                 <h3 id="real-clock-title">Business hours time beside clock time</h3>
                 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="real-clock-title">
@@ -546,6 +554,14 @@
             <button type="button" id="print" class="button">Print report</button>
             <span id="copy-status" class="help" role="status"></span>
           </div>
+          <div class="downloads no-print">
+            <button type="button" id="copy-markdown" class="button">Copy summary as Markdown</button>
+            <span id="copy-markdown-status" class="help" role="status"></span>
+          </div>
+          <div id="copy-markdown-box" class="copy-box no-print" hidden>
+            <label for="copy-markdown-box-text">Select all of this text and copy it.</label>
+            <textarea id="copy-markdown-box-text" rows="8" readonly spellcheck="false"></textarea>
+          </div>
 
           <h3 id="chart-title">Monthly revenue by response time</h3>
           <div id="chart" class="chart"></div>
@@ -676,6 +692,7 @@
 
     <script src="csv.js"></script>
     <script src="calc.js"></script>
+    <script src="summary.js"></script>
     <script src="chart.js"></script>
     <script src="app.js"></script>
   </body>

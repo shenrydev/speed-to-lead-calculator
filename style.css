@@ -839,3 +839,36 @@ details + details,
   overflow-wrap: normal;
   white-space: nowrap;
 }
+
+/* The Markdown summary, shown to copy by hand when the clipboard is not available. */
+.copy-box {
+  margin-top: 0.75rem;
+}
+
+.copy-box label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-size: 0.9rem;
+}
+
+.copy-box textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+@media print {
+  .downloads.no-print,
+  .copy-box {
+    display: none;
+  }
+}

@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..");
 const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
-const scripts = ["guard.js", "csv.js", "calc.js", "chart.js", "app.js"];
+const scripts = ["guard.js", "csv.js", "calc.js", "summary.js", "chart.js", "app.js"];
 const html = read("index.html");
 
 test("the page forbids all network requests and unsafe script sinks", () => {
@@ -176,6 +176,7 @@ function openPage() {
     addEventListener() {},
     SpeedToLead: require("../calc.js"),
     SpeedToLeadCsv: require("../csv.js"),
+    SpeedToLeadSummary: require("../summary.js"),
     // A download is kept in memory here. Nothing is written to disk.
     Blob: class {
       constructor(parts, options) {
@@ -825,7 +826,7 @@ test("the full breakdown of a 200,000 row file downloads quickly", () => {
 });
 
 test("no file in the project has a long dash, and the styles for the new parts set no fixed pixel widths", () => {
-  for (const name of scripts.concat(["index.html", "style.css", "README.md", "SECURITY.md", "test/calc.test.js", "test/csv.test.js", "test/security.test.js"])) {
+  for (const name of scripts.concat(["index.html", "style.css", "README.md", "SECURITY.md", "test/calc.test.js", "test/csv.test.js", "test/security.test.js", "test/summary.test.js"])) {
     assert.ok(!read(name).includes(String.fromCharCode(0x2014)), `${name} has a long dash`);
   }
   const css = read("style.css");
@@ -1177,4 +1178,82 @@ test("a 200,000 row file fills the missed list and the weeks quickly, and the do
   assert.equal(page.downloads[2].text.split("\r\n").length, 6);
   assert.ok(pickMs < 15000, `three changes took ${pickMs} ms`);
   assert.ok(saveMs < 5000, `three downloads took ${saveMs} ms`);
+});
+
+// The Markdown summary
+
+test("the Markdown summary is built by summary.js, and the page only ever copies it or shows it in a read-only box", () => {
+  const app = read("app.js");
+  const copier = app.slice(app.indexOf("function copyMarkdown("), app.indexOf('byId("inputs").addEventListener("input", render)'));
+  assert.ok(copier.length > 0);
+  // The text comes from the one builder that escapes every value.
+  assert.equal(app.match(/SpeedToLeadSummary\.buildMarkdown\(/g).length, 1);
+  assert.match(copier, /var text = window\.SpeedToLeadSummary\.buildMarkdown\(model\)/);
+  assert.match(copier, /navigator\.clipboard\.writeText\(text\)\.then\(done, fallback\)/);
+  // The page writes to the clipboard and never reads from it.
+  assert.doesNotMatch(app, /clipboard\.read|readText|addEventListener\(\s*["']paste/);
+  // The fallback boxes are read-only fields in the page, filled through .value.
+  for (const id of ["copy-markdown-box-text", "real-markdown-box-text"]) {
+    assert.match(html, new RegExp('<textarea id="' + id + '"[^>]*\\sreadonly'));
+  }
+  for (const id of ["copy-markdown-status", "real-markdown-status"]) {
+    assert.match(html, new RegExp('<span id="' + id + '"[^>]*role="status"'));
+  }
+});
+
+test("with no clipboard the sample summary is shown in the read-only box, with the figures the page shows", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  page.pick("real-group", 4);
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.equal(page.get("real-markdown-box").hidden, false);
+  assert.match(page.get("real-markdown-status").textContent, /^Not copied\./);
+  assert.match(text, /^## Speed-to-lead summary\n/);
+  assert.match(text, /### Revenue estimate/);
+  assert.match(text, /### Lead file \(made-up sample\)/);
+  assert.match(text, /\| Measure \| Business hours \| By the clock \|/);
+  assert.match(text, /\| Week starting \| Leads \| Median \| Within target \| Never answered \|/);
+  // The missed line is the sentence on the page, word for word.
+  const line = page.get("real-missed-count").textContent;
+  assert.ok(line.length > 0 && text.includes(line));
+  // Every week on the page is a row in the summary.
+  for (const row of page.get("real-trend-rows").children) {
+    assert.ok(text.includes("| " + row.children.map((cell) => cell.textContent).join(" | ") + " |"));
+  }
+  // The other button gives the same text.
+  page.get("copy-markdown").fire("click");
+  assert.equal(page.get("copy-markdown-box-text").value, text);
+  assertOnlyPlainText(page);
+});
+
+test("hostile file text in the Markdown summary is escaped and cut short", () => {
+  const long = "N".repeat(5000);
+  const names = ['<img src=x onerror="alert(1)">', "a|b`c*d_e[f](g)", '=HYPERLINK("http://evil.example","x")', "https://evil.example/x www.evil.example", long];
+  const rows = [["created_at", "first_response_at", "owner|<b>`x`"]];
+  names.forEach((name, index) => {
+    for (let i = 0; i < 3; i++) rows.push(["2026-03-0" + (2 + index) + " 09:00", i === 0 ? "" : "2026-03-0" + (2 + index) + " 1" + i + ":00", name]);
+  });
+  const page = openPage();
+  page.load(require("../csv.js").serialize(rows));
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 2);
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.match(text, /### Lead file\n/);
+  assert.doesNotMatch(text, /[<>]/);
+  assert.doesNotMatch(text, /(^|[^\\])`/);
+  assert.doesNotMatch(text, /https?:\/\/|[^\\]www\./);
+  assert.ok(text.includes("&lt;img src=x onerror=\"alert(1)\"&gt;"));
+  assert.ok(text.includes("a\\|b\\`c\\*d\\_e\\[f\\](g)"));
+  assert.ok(text.includes('=HYPERLINK("http\\://evil.example","x")'));
+  assert.ok(text.includes("owner\\|&lt;b&gt;\\`x\\`"));
+  // No line is longer than a table of cut values can be, and every table row has the same number of cells.
+  for (const lineText of text.split("\n")) assert.ok(lineText.length < 700, `a line is ${lineText.length} characters long`);
+  assert.ok(!text.includes("N".repeat(81)));
+  const tableRows = text.split("\n").filter((lineText) => lineText.startsWith("| Value") || /^\| .*(None answered|\d+%)/.test(lineText));
+  assert.ok(tableRows.length > 0);
+  assertOnlyPlainText(page, "evil.example");
 });
