@@ -11,13 +11,14 @@ Nothing leaves your browser.
 - Nothing is saved, on a server or in your browser. A saved scenario lives only in the open page. The address bar does not change while you type, so your numbers do not end up in browser history. Reload the page and they are gone.
 - The made-up sample is built by the page itself. Loading it makes no request.
 - A download is built by the page and handed to your browser to save on your device. It happens only when you press a download button, and it makes no request.
+- "Copy summary as Markdown" puts text on your clipboard when you press it, or shows it in a read-only box when the clipboard is not available. The page never reads your clipboard. With a lead file loaded, the summary can hold values from the column you grouped by.
 - "Copy link to this scenario" builds a link with your numbers after the `#`. Browsers do not send that part of an address to any server. When someone opens the link, the page reads the numbers and then removes them from the address. Anyone you send the link to can see the numbers in it, and the link you opened stays in your own history.
 
 ## How to check this yourself
 
 1. Open the page, then open your browser's developer tools and select the Network tab.
 2. Type in the form. No requests appear.
-3. Read the source. It is six small files: `index.html`, `guard.js`, `csv.js`, `calc.js`, `chart.js`, `app.js`.
+3. Read the source. It is seven small files: `index.html`, `guard.js`, `csv.js`, `calc.js`, `summary.js`, `chart.js`, `app.js`.
 
 You can also download the repo, turn off your internet connection, and open `index.html`. It works the same.
 
@@ -32,6 +33,7 @@ You can also download the repo, turn off your internet connection, and open `ind
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
 | A CSV cell that contains script or HTML | Cells are only ever read as numbers or dates, or shown as plain text. The day by hour grid and the staffing by hour table are built from numbers the page worked out, never from the file's text. The bucket table and its bars are built the same way, and each bar's length is a number. The week by week table is built from dates and numbers the page worked out. The breakdown by rep or source and the list of leads that missed the target show values from the file, and column names appear in the pickers, one heading, and one column title. Each is placed as plain text, never as HTML, and never in a link or an attribute. |
 | A value in your file that a spreadsheet would run as a formula when you open a download | Every download is written by one function. A text cell that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading apostrophe, so it is shown as text. Figures are written as plain numbers. The file name is one of six fixed names, never text from your file. |
+| A value in your file that holds Markdown, markup, a link, or a formula, copied in the Markdown summary | Every value goes through one escape function. `\` is escaped first, then `&`, `<`, and `>` become entities, then `` \| ` * _ [ ] ~ # `` get a backslash. Line breaks become spaces, so a value cannot start a new table row or a heading. A backslash is put into `http:`, `https:`, `ftp:`, `mailto:`, and `www.` so a bare address is not turned into a link. A value over 80 characters is cut. |
 | A crafted value in the time zone setting | Only the exact offsets on the list are accepted, from UTC-12:00 to UTC+14:00 in half hours. Anything else means "as written". |
 | A CSV value chosen to break the page's own code, such as `__proto__` | Values used to group leads are kept in a store with no built-in names, so they are only ever labels. |
 | A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 200,000 rows are read. A date cell over 40 characters is not read. The breakdown and the list of leads that missed the target each put at most 20 rows on the page, the weeks at most 26, and a value over 60 characters is cut short. Business hours are worked out in one step for each lead, however far apart the two dates are. |

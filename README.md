@@ -6,7 +6,7 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 
 **[Try the live demo](https://shenrydev.github.io/speed-to-lead-calculator/)**
 
-[![The calculator showing a revenue gap, payback figures, and a chart of revenue by response time](docs/screenshot.png)](https://shenrydev.github.io/speed-to-lead-calculator/)
+[![The made-up sample lead file measured from two timestamps: the summary, the Copy summary as Markdown button, a table with business hours time beside clock time (median 29 min against 47 min), and the start of the list of leads that missed the 5 min target](docs/screenshot.png)](https://shenrydev.github.io/speed-to-lead-calculator/)
 
 ## What it does
 
@@ -15,6 +15,7 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 - **Cost and payback:** add what the fix costs to see net gain, payback period, and first-year net.
 - **Chart:** monthly revenue across response times, with today and target marked.
 - **Share it:** copy a link to your exact scenario, or copy a plain-text summary for chat or email.
+- **Copy as Markdown:** one button puts a Markdown summary on the clipboard for a ticket, a doc, or a chat: the revenue figures, and with a lead file the medians, the share within target, business hours beside clock time, the leads that missed the target, and the week by week table.
 - **Real response times:** upload a CSV of your leads' response times. See the median, the spread, the share answered on target, and use the result as "today".
 - **Two timestamps:** no response time column? Pick the "lead created" and "first response" columns and the page works out each response time itself, with an option to count business hours only.
 - **Your own work days, and both clocks side by side:** with business hours on, tick the days your team works, such as Tuesday to Saturday. A small table then shows the median, the average, the slowest tenth, and the share within target twice: in business hours time and by the clock.
@@ -141,6 +142,26 @@ The files are built in your browser and saved to your device. Nothing is uploade
 
 A shared link carries the blended totals, not the groups, the file, or any of the file settings.
 
+## Copy a summary as Markdown
+
+There are two **Copy summary as Markdown** buttons, one under the result and one under the lead file summary. Both copy the same text.
+
+- **Revenue estimate:** response time today and at target, the revenue gap per year and per month, extra deals per month, and conversion at both. Costs, the target finder, the staffing line, and a breakdown by group are added when they are on the page.
+- **Lead file,** when a file or the sample is loaded: the target, whether business hours or clock time is counted and which hours and days, leads read, the median and the average response time, where the slowest tenth start, the share within target, leads never answered, and the sentence on leads that missed the target. Then the tables: business hours beside clock time, the 5 slowest leads that missed the target, the breakdown by rep or source (up to 10 values), and every week on the page.
+
+The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
+
+Text from your file, such as a rep name, a source, or a column header, is made safe before it goes into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address is broken so it does not turn into a link, and a value longer than 80 characters is cut. The summary is text on your clipboard. Nothing is sent anywhere.
+
+From the made-up sample, read from two timestamps with business hours on:
+
+```
+| Measure | Business hours | By the clock |
+| --- | --- | --- |
+| Median | 29 min | 47 min |
+| Average | 40 min | 8.6 hr |
+```
+
 ## Target finder
 
 Enter the extra revenue you want and choose per month or per year. The calculator runs the model backwards and shows the response time that adds that much revenue. It also says whether your current target is faster or slower than that. "Use as target" puts the answer into the form.
@@ -240,7 +261,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 157 tests.
+There are 171 tests.
 
 ## Files
 
@@ -250,11 +271,13 @@ There are 157 tests.
 | `calc.js` | The math, with no dependencies |
 | `csv.js` | Reads a CSV of response times and writes the downloads, with no dependencies |
 | `app.js` | Connects the form to the math |
+| `summary.js` | Builds the Markdown summary and escapes every value in it |
 | `chart.js` | Draws the chart and the bucket bars as plain SVG |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
 | `test/calc.test.js` | Tests for the math |
 | `test/csv.test.js` | Tests for the CSV reader |
+| `test/summary.test.js` | Tests for the Markdown summary and its escaping |
 | `test/security.test.js` | Tests that the security promises still hold, including a run of the page's script against hostile and very large files |
 
 ## Want this on real data?
