@@ -263,8 +263,18 @@
                   <label for="real-group">Group by column (optional)</label>
                   <select id="real-group" aria-describedby="real-group-help"></select>
                   <p class="help" id="real-group-help">
-                    Pick the column that holds the rep or the lead source to see each one's
-                    response times side by side.
+                    The column that holds the rep, to see each one's response times side by
+                    side. A column named like an owner or a rep is picked for you. The list of
+                    leads that missed the target shows this column too.
+                  </p>
+                </div>
+                <div class="field">
+                  <label for="real-source">Second group by column (optional)</label>
+                  <select id="real-source" aria-describedby="real-source-help"></select>
+                  <p class="help" id="real-source-help">
+                    The column that holds the lead source, for a second table under the first.
+                    A column named like a source or a channel is picked for you. Either list
+                    takes any column, and "Not used" hides its table.
                   </p>
                 </div>
                 <div class="field">
@@ -344,6 +354,28 @@
                 <div class="downloads">
                   <button type="button" id="real-groups-save" class="button">Download breakdown as CSV</button>
                   <span id="real-groups-save-status" class="help" role="status"></span>
+                </div>
+              </div>
+              <div id="real-sources" hidden>
+                <h3 id="real-sources-title">Response time by second group</h3>
+                <div class="table-wrap" tabindex="0" role="region" aria-labelledby="real-sources-title">
+                  <table id="real-sources-table" class="groups" aria-labelledby="real-sources-title" aria-describedby="real-sources-note">
+                    <thead>
+                      <tr>
+                        <th scope="col" id="real-sources-column">Value</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Median</th>
+                        <th scope="col">Within target</th>
+                        <th scope="col">Never answered</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-sources-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-sources-note" aria-live="polite"></p>
+                <div class="downloads">
+                  <button type="button" id="real-sources-save" class="button">Download second breakdown as CSV</button>
+                  <span id="real-sources-save-status" class="help" role="status"></span>
                 </div>
               </div>
               <div id="real-missed" hidden>

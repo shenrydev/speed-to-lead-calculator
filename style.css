@@ -734,7 +734,8 @@ details + details,
 }
 
 /* Breakdown by rep or source. On a narrow screen it scrolls sideways inside its box. */
-#real-groups {
+#real-groups,
+#real-sources {
   margin-top: 1.5rem;
 }
 

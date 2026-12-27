@@ -1643,3 +1643,22 @@ test("a bad holiday list is refused, and response times report the holidays that
   });
   assert.deepEqual(moved.minutes, [60]);
 });
+
+// Finding the rep column and the lead source column by name
+test("the rep and the lead source columns are found by their names", () => {
+  const { guessGroupColumns } = require("../calc.js");
+  assert.deepEqual(guessGroupColumns(["lead_id", "email", "created_at", "first_response_at", "owner", "source", "response_minutes"]), { owner: 4, source: 5 });
+  assert.deepEqual(guessGroupColumns(["Lead Source", "Lead Owner"]), { owner: 1, source: 0 });
+  assert.deepEqual(guessGroupColumns(["Assigned To", "Channel"]), { owner: 0, source: 1 });
+  assert.deepEqual(guessGroupColumns(["OwnerId", "utm_campaign"]), { owner: 0, source: 1 });
+  assert.deepEqual(guessGroupColumns(["Sales Rep", "utm_medium"]), { owner: 0, source: 1 });
+  assert.deepEqual(guessGroupColumns(["rep", "origin"]), { owner: 0, source: 1 });
+  // "rep" inside another word is not a rep column.
+  assert.deepEqual(guessGroupColumns(["response_minutes", "first_reply_at", "report", "prepared", "premium"]), { owner: -1, source: -1 });
+  // The first name that fits wins, and a column used for something else is skipped.
+  assert.deepEqual(guessGroupColumns(["owner", "owner_2", "source", "source_detail"]), { owner: 0, source: 2 });
+  assert.deepEqual(guessGroupColumns(["owner", "owner_2", "source"], [0]), { owner: 1, source: 2 });
+  assert.deepEqual(guessGroupColumns([]), { owner: -1, source: -1 });
+  assert.deepEqual(guessGroupColumns(null), { owner: -1, source: -1 });
+  assert.deepEqual(guessGroupColumns([null, 5, "owner"]), { owner: 2, source: -1 });
+});

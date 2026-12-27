@@ -791,17 +791,18 @@ test("every download goes through the safe CSV writer and one save function", ()
   assert.equal([...app.matchAll(/\.download = /g)].length, 1);
   assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
   assert.match(app, /revokeObjectURL\(url\)/);
-  // The six calls, each with a fixed file name.
+  // The seven calls, each with a fixed file name.
   const saves = [...app.matchAll(/saveCsv\((?!rows, fileName)[^\n]*?, "([^"]+)", "[a-z-]+"\);/g)].map((m) => m[1]);
   assert.deepEqual(saves, [
     "response-time-buckets.csv",
     "response-time-by-group.csv",
+    "response-time-by-second-group.csv",
     "staffing-by-hour.csv",
     "leads-that-missed-target.csv",
     "response-time-by-day-and-hour.csv",
     "response-time-by-week.csv",
   ]);
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 7);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 8);
   assert.doesNotMatch(app, /data:text|encodeURIComponent/);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|showSaveFilePicker/, `${name} opens a window or talks to one`);
 });
@@ -918,6 +919,9 @@ test("the leads that missed the target are listed slowest first, 20 on the page 
   assert.equal(page.downloads.length, 0);
   page.get("real-sample").fire("click");
   page.pick("real-mode", "stamps");
+  // The sample's owner column is picked by name. Turn it off to see the plain list first.
+  assert.equal(page.get("real-group").value, "4");
+  page.pick("real-group", -1);
   assert.equal(page.get("real-missed").hidden, false);
   assert.equal(page.get("real-missed-count").textContent, "350 of 363 leads missed the 5 min target, which is 96.4%: 346 answered late and 4 never answered.");
   const shown = () => page.get("real-missed-rows").children.map((row) => row.children.map((cell) => cell.text));
@@ -1367,4 +1371,116 @@ test("hostile or huge text in the holidays field is never used and never reaches
   page.pick("real-holidays", dates.slice(0, 400).join(","));
   assert.ok(Date.now() - started < 5000, "400 holidays took too long");
   assert.match(page.get("real-result").textContent, /holidays are skipped/);
+});
+
+// The rep table and the source table side by side
+test("the second breakdown has its own list, table and button, and no id is used twice", () => {
+  assert.match(html, /<label for="real-source">[^<]+<\/label>\s*<select id="real-source"/);
+  assert.match(html, /<button type="button" id="real-sources-save" class="button">[^<]{4,}<\/button>/);
+  assert.match(html, /<span id="real-sources-save-status" class="help" role="status">/);
+  assert.match(html, /<table id="real-sources-table" class="groups" aria-labelledby="real-sources-title" aria-describedby="real-sources-note">/);
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("the sample shows the rep table and the source table together, each with its own download", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  const rows = (id) => page.get(id).children.map((row) => row.children.map((cell) => cell.text));
+  // Before a file is loaded neither button saves anything.
+  page.get("real-sources-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  // The two columns are picked by name.
+  assert.equal(page.get("real-group").value, "4");
+  assert.equal(page.get("real-source").value, "5");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-groups").hidden, false);
+  assert.equal(page.get("real-sources").hidden, false);
+  assert.equal(page.get("real-groups-title").textContent, "Response time by owner");
+  assert.equal(page.get("real-sources-title").textContent, "Response time by source");
+  assert.deepEqual(rows("real-groups-rows"), [
+    ["Rep E", "80", "1.6 hr", "0%", "3"],
+    ["Rep D", "68", "49 min", "0%", "1"],
+    ["Rep C", "91", "34 min", "3.3%", "0"],
+    ["Rep B", "65", "33 min", "4.6%", "0"],
+    ["Rep A", "59", "20 min", "11.9%", "0"],
+  ]);
+  assert.deepEqual(rows("real-sources-rows"), [
+    ["(blank)", "2", "1.1 days", "0%", "0"],
+    ["Web form", "143", "1.3 hr", "2.8%", "0"],
+    ["Paid search", "90", "42 min", "4.4%", "2"],
+    ["Event", "56", "36.5 min", "1.8%", "0"],
+    ["Referral", "72", "36 min", "5.6%", "2"],
+  ]);
+  // Both tables count the same leads.
+  const total = (id) => rows(id).reduce((sum, row) => sum + Number(row[1]), 0);
+  assert.equal(total("real-groups-rows"), 363);
+  assert.equal(total("real-sources-rows"), 363);
+
+  page.get("real-groups-save").fire("click");
+  page.get("real-sources-save").fire("click");
+  assert.deepEqual(page.downloads.map((file) => file.name), ["response-time-by-group.csv", "response-time-by-second-group.csv"]);
+  assert.equal(page.get("real-sources-save-status").textContent, "Saved response-time-by-second-group.csv with 5 rows.");
+  const file = parse(page.downloads[1].text.replace(/^\ufeff/, ""));
+  assert.deepEqual(file.headers, ["source", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]);
+  assert.deepEqual(file.rows.map((row) => row[0]), ["(blank)", "Web form", "Paid search", "Event", "Referral"]);
+  assert.deepEqual(file.rows[2], ["Paid search", "90", "88", "2", "42", "4.4"]);
+
+  // Both tables are in the Markdown summary, the rep table first.
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  const first = text.indexOf("**Response time by owner, slowest median first**");
+  const second = text.indexOf("**Response time by source, slowest median first**");
+  assert.ok(first > 0 && second > first);
+  assert.ok(text.includes("| Rep E | 80 | 1.6 hr | 0% | 3 |"));
+  assert.ok(text.includes("| Paid search | 90 | 42 min | 4.4% | 2 |"));
+
+  // The same column in both lists is shown once. "Not used" hides a table.
+  page.pick("real-source", 4);
+  assert.equal(page.get("real-sources").hidden, true);
+  assert.equal(page.get("real-groups").hidden, false);
+  page.pick("real-source", 5);
+  page.pick("real-group", -1);
+  assert.equal(page.get("real-groups").hidden, true);
+  assert.equal(page.get("real-sources").hidden, false);
+  page.pick("real-source", -1);
+  assert.equal(page.get("real-sources").hidden, true);
+  const before = page.downloads.length;
+  page.get("real-sources-save").fire("click");
+  assert.equal(page.downloads.length, before);
+  for (const value of [99, "<script>", "1e3", ""]) {
+    page.pick("real-source", value);
+    if (value !== "") assert.equal(page.get("real-sources").hidden, true);
+  }
+  assertOnlyPlainText(page);
+});
+
+test("a file with no rep or source column picks nothing, and hostile values in the second table stay plain text", () => {
+  const page = openPage();
+  page.load("created_at,first_response_at,response_minutes\n2026-03-02 09:00,2026-03-02 09:10,10\n");
+  assert.equal(page.get("real-group").value, "-1");
+  assert.equal(page.get("real-source").value, "-1");
+  assert.equal(page.get("real-groups").hidden, true);
+  assert.equal(page.get("real-sources").hidden, true);
+
+  const lines = [["minutes", "owner", "channel" + hostile[0]]];
+  hostile.forEach((value, index) => lines.push([String(10 + index), "Rep " + index, value]));
+  // Written by hand, so the cells reach the page exactly as an attacker wrote them.
+  page.load(lines.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  assert.equal(page.get("real-group").value, "1");
+  assert.equal(page.get("real-source").value, "2");
+  assert.equal(page.get("real-sources").hidden, false);
+  assert.equal(page.get("real-sources-title").textContent, "Response time by channel" + hostile[0]);
+  assert.equal(page.get("real-sources-title").children.length, 0);
+  const cells = page.get("real-sources-rows").children.map((row) => row.children[0]);
+  assert.deepEqual(cells.map((cell) => cell.text).sort(), hostile.slice().sort());
+  for (const cell of cells) assert.equal(cell.children.length, 0);
+  // The download keeps the same text, with the formula-like cell made safe.
+  page.get("real-sources-save").fire("click");
+  const saved = page.downloads[0].text;
+  assert.ok(saved.includes("'=HYPERLINK"));
+  assert.doesNotMatch(saved, /(^|[\n,])=/);
+  assert.match(page.downloads[0].link.download, /^response-time-by-second-group\.csv$/);
+  assertOnlyPlainText(page);
 });

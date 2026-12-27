@@ -981,7 +981,14 @@
 
   // The breakdown by rep or source. A value from the file is only ever placed
   // in a cell as plain text.
-  var lastGroups = null;
+  // There are two of these tables, one for each "group by" list. The first
+  // is meant for the rep and the second for the lead source, but either
+  // takes any column. `slot` is 0 or 1.
+  var GROUP_SLOTS = [
+    { pick: "real-group", id: "real-groups" },
+    { pick: "real-source", id: "real-sources" },
+  ];
+  var lastGroups = [null, null];
   function groupRecords(read, column) {
     return realFile.rows.map(function (row, index) {
       return { group: cellText(row, column), minutes: read.minutes[index], never: read.never[index] };
@@ -989,28 +996,36 @@
   }
 
   function renderGroups(read, stamps) {
-    var column = Number(byId("real-group").value);
-    var box = byId("real-groups");
+    renderGroupTable(0, read, stamps);
+    renderGroupTable(1, read, stamps);
+  }
+
+  function renderGroupTable(slot, read, stamps) {
+    var names = GROUP_SLOTS[slot];
+    var column = Number(byId(names.pick).value);
+    var box = byId(names.id);
     box.hidden = true;
-    lastGroups = null;
-    byId("real-groups-save").disabled = true;
-    byId("real-groups-save-status").textContent = "";
+    lastGroups[slot] = null;
+    byId(names.id + "-save").disabled = true;
+    byId(names.id + "-save-status").textContent = "";
     if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length)) return;
+    // The same column in both lists is shown once, in the first table.
+    if (slot === 1 && column === Number(byId(GROUP_SLOTS[0].pick).value)) return;
     var target = numberFrom("targetMinutes");
     var split = window.SpeedToLead.groupBreakdown(groupRecords(read, column), { targetMinutes: target });
-    var note = byId("real-groups-note");
-    var body = byId("real-groups-rows");
+    var note = byId(names.id + "-note");
+    var body = byId(names.id + "-rows");
     body.textContent = "";
     box.hidden = false;
     var header = realFile.headers[column];
-    byId("real-groups-title").textContent = "Response time by " + (header.length > 60 ? header.slice(0, 60) + "..." : header);
-    byId("real-groups-table").hidden = !split.ok;
+    byId(names.id + "-title").textContent = "Response time by " + (header.length > 60 ? header.slice(0, 60) + "..." : header);
+    byId(names.id + "-table").hidden = !split.ok;
     if (!split.ok) {
       note.textContent = split.message;
       return;
     }
-    lastGroups = { read: read, column: column, target: target };
-    byId("real-groups-save").disabled = false;
+    lastGroups[slot] = { read: read, column: column, target: target };
+    byId(names.id + "-save").disabled = false;
     var shown = split.groups.map(function (group) {
       return [
         group.label,
@@ -1023,7 +1038,8 @@
     shown.forEach(function (cells) {
       addRow(body, cells);
     });
-    realView.groups = { header: header, rows: shown, total: split.total };
+    if (!realView.groups) realView.groups = [];
+    realView.groups.push({ header: header, rows: shown, total: split.total });
     note.textContent =
       count.format(split.total) + (split.total === 1 ? " value" : " values") + " in this column, slowest median first." +
       (split.rest.groups > 0
@@ -1373,10 +1389,11 @@
     var created = byId("real-created");
     var responded = byId("real-responded");
     var group = byId("real-group");
-    [select, when, created, responded, group].forEach(function (list) {
+    var second = byId("real-source");
+    [select, when, created, responded, group, second].forEach(function (list) {
       list.textContent = "";
     });
-    [when, group].forEach(function (list) {
+    [when, group, second].forEach(function (list) {
       var none = make("option", "", "Not used");
       none.value = "-1";
       list.appendChild(none);
@@ -1386,13 +1403,14 @@
     var whenGuess = -1;
     var respondedGuess = -1;
     parsed.headers.forEach(function (header, index) {
-      [select, when, created, responded, group].forEach(function (list) {
+      [select, when, created, responded, group, second].forEach(function (list) {
         var option = make("option", "", header);
         option.value = String(index);
         list.appendChild(option);
       });
       if (guess === -1 && /response|first.?touch|time.?to|speed|minutes|mins/i.test(header) && !stampLike.test(header)) guess = index;
     });
+    var timeColumn = guess; // -1 when no column is named like a response time
     if (guess === -1) guess = 0;
     parsed.headers.forEach(function (header, index) {
       if (whenGuess === -1 && index !== guess && /arriv|creat|receiv|submit|inbound|date|timestamp/i.test(header)) whenGuess = index;
@@ -1402,7 +1420,11 @@
         respondedGuess = index;
     });
     select.value = String(guess);
-    group.value = "-1";
+    // The rep and the lead source are found by column name alone. A column
+    // already used for a response time or a date is never picked.
+    var grouped = window.SpeedToLead.guessGroupColumns(parsed.headers, [timeColumn, whenGuess, respondedGuess]);
+    group.value = String(grouped.owner);
+    second.value = String(grouped.source);
     when.value = String(whenGuess);
     created.value = String(whenGuess === -1 ? 0 : whenGuess);
     responded.value = String(respondedGuess === -1 ? Math.min(1, parsed.headers.length - 1) : respondedGuess);
@@ -1530,15 +1552,20 @@
     if (!lastBuckets) return;
     saveCsv(window.SpeedToLead.bucketExport(lastBuckets), "response-time-buckets.csv", "real-buckets-save-status");
   });
+  // The page shows the slowest 20 values of a breakdown. The file has them all.
+  function groupRows(slot) {
+    var last = lastGroups[slot];
+    if (!last || !realFile) return null;
+    var split = window.SpeedToLead.groupBreakdown(groupRecords(last.read, last.column), { targetMinutes: last.target, limit: MAX_ROWS });
+    return split.ok ? window.SpeedToLead.groupExport(split, realFile.headers[last.column]) : null;
+  }
   byId("real-groups-save").addEventListener("click", function () {
-    if (!lastGroups || !realFile) return;
-    // The page shows the slowest 20 values. The file has them all.
-    var split = window.SpeedToLead.groupBreakdown(groupRecords(lastGroups.read, lastGroups.column), {
-      targetMinutes: lastGroups.target,
-      limit: MAX_ROWS,
-    });
-    if (!split.ok) return;
-    saveCsv(window.SpeedToLead.groupExport(split, realFile.headers[lastGroups.column]), "response-time-by-group.csv", "real-groups-save-status");
+    var rows = groupRows(0);
+    if (rows) saveCsv(rows, "response-time-by-group.csv", "real-groups-save-status");
+  });
+  byId("real-sources-save").addEventListener("click", function () {
+    var rows = groupRows(1);
+    if (rows) saveCsv(rows, "response-time-by-second-group.csv", "real-sources-save-status");
   });
   byId("staff-hours-save").addEventListener("click", function () {
     if (!lastStaffPlan) return;
@@ -1689,16 +1716,16 @@
                 : "",
           });
       }
-      if (realView.groups) {
-        var groups = realView.groups.rows.slice(0, 10);
-        var header = realView.groups.header;
+      (realView.groups || []).forEach(function (view) {
+        var groups = view.rows.slice(0, 10);
+        var header = view.header;
         tables.push({
           caption: "Response time by " + (header.length > 60 ? header.slice(0, 60) + "..." : header) + ", slowest median first",
           headers: ["Value", "Leads", "Median", "Within target", "Never answered"],
           rows: groups,
-          more: realView.groups.total > groups.length ? "Showing " + groups.length + " of " + count.format(realView.groups.total) + " values." : "",
+          more: view.total > groups.length ? "Showing " + groups.length + " of " + count.format(view.total) + " values." : "",
         });
-      }
+      });
       if (realView.trend) {
         tables.push({
           caption: "Week by week" + (realView.trend.business ? ", medians in business hours time" : ""),

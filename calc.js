@@ -1017,6 +1017,27 @@
     };
   }
 
+  // Looks at the column names for the one that holds the rep and the one
+  // that holds the lead source, so both breakdowns can show without any
+  // picking. Only the names are read, never the cells. A name like
+  // "response_minutes" is not a rep column: "rep" must stand as its own
+  // word. `skip` lists columns already used for something else. Returns the
+  // two places in the list, or -1 where no name fits.
+  var OWNER_NAME = /owner|assign|sales.?rep|account.?exec|(^|[^a-z])(rep|reps|sdr|bdr|ae|agent|seller)([^a-z]|$)/i;
+  var SOURCE_NAME = /source|channel|campaign|(^|[^a-z])(medium|origin)([^a-z]|$)/i;
+  function guessGroupColumns(headers, skip) {
+    var owner = -1;
+    var source = -1;
+    if (!Array.isArray(headers)) return { owner: owner, source: source };
+    var used = Array.isArray(skip) ? skip : [];
+    headers.forEach(function (header, index) {
+      if (typeof header !== "string" || used.indexOf(index) !== -1) return;
+      if (owner === -1 && OWNER_NAME.test(header)) owner = index;
+      else if (source === -1 && SOURCE_NAME.test(header)) source = index;
+    });
+    return { owner: owner, source: source };
+  }
+
   // Every lead that missed the target, slowest first. Each record is
   // { minutes, never, group }, in the order of the file. `never` marks a lead
   // that was never answered. Those come first, in file order, because they
@@ -1321,6 +1342,7 @@
     MAX_HOLIDAYS: MAX_HOLIDAYS,
     responseTimes: responseTimes,
     groupBreakdown: groupBreakdown,
+    guessGroupColumns: guessGroupColumns,
     arrivalSpan: arrivalSpan,
     staffingByBlock: staffingByBlock,
     detectDayFirst: detectDayFirst,
