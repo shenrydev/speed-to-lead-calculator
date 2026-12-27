@@ -6,7 +6,7 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 
 **[Try the live demo](https://shenrydev.github.io/speed-to-lead-calculator/)**
 
-[![The made-up sample lead file measured from two timestamps: the summary, the Copy summary as Markdown button, a table with business hours time beside clock time (median 29 min against 47 min), and the start of the list of leads that missed the 5 min target](docs/screenshot.png)](https://shenrydev.github.io/speed-to-lead-calculator/)
+[![The made-up sample lead file measured from two timestamps: the summary, the Copy summary as Markdown button, a table with business hours time beside clock time (median 29 min against 47 min), the response time by owner table with five reps, slowest first, and the response time by source table under it](docs/screenshot.png)](https://shenrydev.github.io/speed-to-lead-calculator/)
 
 ## What it does
 
@@ -19,12 +19,13 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 - **Real response times:** upload a CSV of your leads' response times. See the median, the spread, the share answered on target, and use the result as "today".
 - **Two timestamps:** no response time column? Pick the "lead created" and "first response" columns and the page works out each response time itself, with an option to count business hours only.
 - **Your own work days, and both clocks side by side:** with business hours on, tick the days your team works, such as Tuesday to Saturday. A small table then shows the median, the average, the slowest tenth, and the share within target twice: in business hours time and by the clock.
+- **Holidays:** with business hours on, type the dates your team was closed, such as 2026-12-25. No minute of those days counts, the same as a day off.
 - **Leads that missed the target:** a list of every lead that missed your target, slowest first, with its row in the file, its rep or source if you group by one, and how late it was. The page shows the first 20 and the download has them all.
 - **Week by week:** the median response time, the share within target, and the leads never answered for each week in the file, with one sentence on how the median moved.
 - **Time zone setting:** if the file is in UTC and your team is not, pick a fixed offset from UTC-12:00 to UTC+14:00. Business hours, the day by hour grid, and staffing by hour then use the moved time.
 - **Response time buckets:** a table and a bar chart of how many leads were answered in 5 minutes or less, 5 to 30 minutes, 30 to 60 minutes, 1 to 4 hours, 4 to 24 hours, and over 24 hours. With two timestamps, leads that were never answered get their own row.
-- **CSV downloads:** save the buckets, the breakdown, staffing by hour, the leads that missed the target, the day by hour grid, and the weeks as CSV files. They are built in your browser and saved straight to your device.
-- **Breakdown by rep or source:** pick any column to group by. See leads, median response time, share within target, and leads never answered for each value, slowest first.
+- **CSV downloads:** save the buckets, the breakdown by rep, the breakdown by source, staffing by hour, the leads that missed the target, the day by hour grid, and the weeks as CSV files. They are built in your browser and saved straight to your device.
+- **Breakdown by rep and by source, together:** a column named like an owner or a rep and a column named like a source or a channel are picked for you, and each gets its own table: leads, median response time, share within target, and leads never answered for each value, slowest first. Either list takes any column.
 - **Day by hour grid:** add the column that says when each lead arrived. See the median response time for every hour of every day of the week, and a plain sentence naming the slowest block. A made-up sample is built in, so you can try it without a file.
 - **Target finder:** enter a revenue goal, per month or per year. The calculator works out the response time that reaches it, or tells you that speed alone cannot.
 - **Staffing view:** see how many reps must be on at once to answer leads within your target, and what happens with one fewer.
@@ -92,7 +93,9 @@ Dates can look like `2026-03-02 09:15`, `2026-03-02T09:15:00Z`, `3/2/2026 9:15 A
 - A row where either date cannot be read is left out and counted.
 - A row where the first response is before the creation is left out and counted.
 
-**Business hours.** Set "Time that counts" to "Business hours only" and pick a start hour, an end hour, and the days that count: Monday to Friday, every day, or "Pick the days", which shows a tick box for each day of the week. Then only minutes inside those hours are counted. A lead that arrives at night starts its clock when the hours next open. With 9 am to 5 pm on weekdays, a lead created on Friday at 4:30 pm and answered on Monday at 9:20 am has a response time of 50 minutes: 30 on Friday and 20 on Monday. A lead that is created and answered outside those hours has no working time at all, so it counts as 1 minute, the shortest time this tool uses. There are no public holidays in this, and every day is 24 hours long.
+**Business hours.** Set "Time that counts" to "Business hours only" and pick a start hour, an end hour, and the days that count: Monday to Friday, every day, or "Pick the days", which shows a tick box for each day of the week. Then only minutes inside those hours are counted. A lead that arrives at night starts its clock when the hours next open. With 9 am to 5 pm on weekdays, a lead created on Friday at 4:30 pm and answered on Monday at 9:20 am has a response time of 50 minutes: 30 on Friday and 20 on Monday. A lead that is created and answered outside those hours has no working time at all, so it counts as 1 minute, the shortest time this tool uses. Every day is 24 hours long.
+
+**Holidays.** With business hours on, "Holidays to skip" takes the dates your team was closed. Write each one as year, month, day, like 2026-12-25, and split them with commas, spaces or new lines. No minute of a holiday counts, the same as a day off: a lead that arrives on a holiday starts its clock when business hours next open, and a lead created and answered on a holiday counts as 1 minute, like any lead handled outside business hours. Under the field, the page says how many holidays it read and lists them, says when one falls on a day off and so changes nothing, and names any entry it could not read. An entry it cannot read is not used and nothing is guessed from it: 12/25/2026 is not read, and neither is a date that does not exist, such as 2026-02-30. A holiday is a whole day in the time zone the page is counting in. The list can hold up to 400 dates. The field does nothing while every hour is counted, and clock time is never changed by it.
 
 **Business hours beside clock time.** With business hours on, a table under the summary shows the same answered leads measured both ways. One column counts only your business hours. The other counts every minute between the two timestamps, nights and days off included. The rows are the median, the average, where the slowest tenth starts, and the share answered within your target. The summary, the buckets, the breakdown, the missed list, the grid, and the weeks all use business hours time while the setting is on.
 
@@ -111,12 +114,13 @@ It is a fixed offset. It does not follow daylight saving changes. If the file sp
 
 **Response time buckets.** Under the settings, "Leads by response time" counts leads in six buckets: 5 min or less, 5 to 30 min, 30 to 60 min, 1 to 4 hr, 4 to 24 hr, and over 24 hr. Each bucket includes its upper limit, so a lead answered in exactly 5 minutes is in the first one, the same way the default 5 minute target counts it. With two timestamps there is a seventh row, "Never answered", for leads with a blank first response. Each share is of every lead counted in the table, so the shares add up to 100%. Under the table, the same figures are drawn as bars, scaled to the largest bucket. The bars are one image to a screen reader, with a label that reads out every bucket.
 
-**Downloads.** Six buttons save what the page worked out as CSV files:
+**Downloads.** Seven buttons save what the page worked out as CSV files:
 
 | Button | File | What is in it |
 |---|---|---|
 | Download buckets as CSV | `response-time-buckets.csv` | One row for each bucket: leads and share |
 | Download breakdown as CSV | `response-time-by-group.csv` | One row for each value in the group by column: leads, answered, never answered, median in minutes, and share within target. The page shows the 20 slowest. The file has every value |
+| Download second breakdown as CSV | `response-time-by-second-group.csv` | The same, for the second group by column |
 | Download staffing by hour as CSV | `staffing-by-hour.csv` | One row for each day and four hour block: leads in the file, leads per hour, and reps needed |
 | Download missed leads as CSV | `leads-that-missed-target.csv` | One row for each lead that missed the target, slowest first: row in the file, the group value if a group by column is picked, whether it was answered late or never, the response time in minutes, and the minutes late. The page shows the first 20. The file has every one |
 | Download grid as CSV | `response-time-by-day-and-hour.csv` | One row for each day and hour, 168 in all: leads and median in minutes. An hour with no leads has a blank median |
@@ -124,17 +128,19 @@ It is a fixed offset. It does not follow daylight saving changes. If the file sp
 
 The files are built in your browser and saved to your device. Nothing is uploaded. Figures are written as plain numbers. A name from your file that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading apostrophe, so a spreadsheet shows it as text and does not run it as a formula.
 
-**Breakdown by rep or source.** In "Group by column", pick the column that holds the rep, the source, or anything else. The table has one row for each value, with its leads, median response time, share within target, and leads never answered. Rows are sorted slowest median first, and a value where nobody was answered comes first. Values are compared without capital letters or outer spaces, so "Web form" and "web form " are one row. Blank cells are one row named "(blank)". The 20 slowest values are shown, with a count of the rest. The share within target is of all of a value's leads, so a lead that was never answered counts as missed. With one column of response times, a blank response time counts as never answered in this table.
+**Breakdown by rep and by source.** There are two lists: "Group by column" and "Second group by column". When a file is loaded, the page looks at the column names. The first column named like an owner, a rep, an assignee or an agent goes in the first list, and the first one named like a source, a channel, a campaign, a medium or an origin goes in the second. Only the names are read for this, and a column already used for a response time or a date is not picked. You can change either list to any column, or to "Not used" to hide its table. The same column in both lists is shown once. The list of leads that missed the target shows the value from the first list. Each table has one row for each value, with its leads, median response time, share within target, and leads never answered. Rows are sorted slowest median first, and a value where nobody was answered comes first. Values are compared without capital letters or outer spaces, so "Web form" and "web form " are one row. Blank cells are one row named "(blank)". The 20 slowest values are shown, with a count of the rest. The share within target is of all of a value's leads, so a lead that was never answered counts as missed. With one column of response times, a blank response time counts as never answered in this table.
 
 **An example from the made-up sample.** Press "Try a made-up sample". It has 366 made-up leads over four weeks, with a creation date, a first response date, an owner, and a source. These figures come from running the page on that sample. They are an example of the output, not a benchmark:
 
 - With two timestamps: 359 response times worked out, 4 leads never answered, 2 left out for a date that could not be read, and 1 left out because the response is before the creation. The median is 47 minutes.
 - With business hours of 9 am to 5 pm on weekdays, the median of the same leads is 29 minutes.
-- Grouped by owner, with every hour counted, the slowest is "Rep E": 80 leads, a median of 1.6 hours, and 3 never answered. The fastest is "Rep A": 59 leads and a median of 20 minutes.
+- The owner and source columns are picked without any clicks, so both tables show at once. By owner, with every hour counted, the slowest is "Rep E": 80 leads, a median of 1.6 hours, and 3 never answered. The fastest is "Rep A": 59 leads and a median of 20 minutes.
+- By source, with every hour counted: "Web form" has 143 leads and a median of 1.3 hours, "Paid search" 90 leads and 42 minutes, "Event" 56 leads and 36.5 minutes, and "Referral" 72 leads and 36 minutes. Two leads have a blank source and are their own row, "(blank)". Each table adds up to the same 363 leads.
+- Holidays, with business hours of 9 am to 5 pm on weekdays: type 2026-03-06, a Friday in the sample's first week. The median goes from 29 to 28 minutes and the average from 40 to 38.9 minutes. In the week by week table only the week of 2026-03-02 moves, from a median of 23 minutes to 17. Clock time stays at a median of 47 minutes. Add 2026-03-07, a Saturday, and the page says it falls on a day off and changes nothing.
 - Staffing by hour, at the default 10 minutes per lead and 80% within a 5 minute target: the file covers 28 days, taken as 4 weeks, and the block that needs the most reps is Friday, 8 am to 12 pm, with 2 reps.
 - Buckets, with two timestamps and every hour counted: 13 leads in 5 min or less, 125 in 5 to 30 min, 57 in 30 to 60 min, 44 in 1 to 4 hr, 81 in 4 to 24 hr, 39 over 24 hr, and 4 never answered. That is 363 leads, and the largest share is 34.4%.
 - Time zone: the sample's times are written in the team's own time. Set the time zone to UTC-05:00 anyway and every lead moves five hours earlier. The busiest staffing block moves from Friday, 8 am to 12 pm, to Friday, 4 am to 8 am, and the dates run from 2026-03-01, not 2026-03-02. With business hours of 9 am to 5 pm on weekdays, the median drops from 29 minutes to 1 minute, because many leads now seem to arrive and be answered before the day starts. The setting changes the answer, so only use it when the file really is in another zone.
-- Downloads: the buckets file has 7 rows, the breakdown by owner has 5, and staffing by hour has 42.
+- Downloads: the buckets file has 7 rows, the breakdown by owner has 5, the breakdown by source has 5, and staffing by hour has 42.
 - Business hours beside clock time, at 9 am to 5 pm on weekdays: the median is 29 minutes in business hours and 47 minutes by the clock. The average is 40 minutes against 8.6 hours. 7.8% of answered leads were answered within the 5 minute target in business hours time, against 3.6% by the clock. Tick Saturday as a sixth work day and the business hours median becomes 31 minutes.
 - Leads that missed the target, with every hour counted: 350 of 363 leads missed the 5 minute target, 346 answered late and 4 never answered. The four never answered leads are rows 76, 161, 246, and 302, and the slowest answered lead is row 355, at 2.8 days. With a 60 minute target, 168 leads missed. With a 60 minute target and business hours of 9 am to 5 pm on weekdays, 72 did.
 - Week by week, with every hour counted: four weeks, starting 2026-03-02, with 89, 96, 90, and 88 leads and medians of 41, 43, 53, and 39 minutes.
@@ -147,7 +153,7 @@ A shared link carries the blended totals, not the groups, the file, or any of th
 There are two **Copy summary as Markdown** buttons, one under the result and one under the lead file summary. Both copy the same text.
 
 - **Revenue estimate:** response time today and at target, the revenue gap per year and per month, extra deals per month, and conversion at both. Costs, the target finder, the staffing line, and a breakdown by group are added when they are on the page.
-- **Lead file,** when a file or the sample is loaded: the target, whether business hours or clock time is counted and which hours and days, leads read, the median and the average response time, where the slowest tenth start, the share within target, leads never answered, and the sentence on leads that missed the target. Then the tables: business hours beside clock time, the 5 slowest leads that missed the target, the breakdown by rep or source (up to 10 values), and every week on the page.
+- **Lead file,** when a file or the sample is loaded: the target, whether business hours or clock time is counted and which hours and days, the holidays skipped, leads read, the median and the average response time, where the slowest tenth start, the share within target, leads never answered, and the sentence on leads that missed the target. Then the tables: business hours beside clock time, the 5 slowest leads that missed the target, the breakdown by rep and the breakdown by source (up to 10 values each), and every week on the page.
 
 The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
 
@@ -235,10 +241,11 @@ Payback is the one-time cost divided by the monthly gain after added monthly cos
 - With the time zone left at "As written in the file", no time zone change is applied. A "Z" or an offset like "+02:00" at the end of a time is ignored. If the created and first response columns are in different time zones, the response times will be off by that difference, unless you pick a time zone.
 - The time zone setting is one fixed offset for the whole file, in whole or half hours. It does not follow daylight saving changes, and it has no zone names and no quarter hour offsets. An offset in the file that is over 14 hours makes that row unreadable once a time zone is picked.
 - The bucket limits are fixed. The bars are scaled to the largest bucket, so compare them with each other, not across two files.
-- A download holds what the page shows at that moment, with the settings picked then. The breakdown file and the missed leads file have every row, and the weeks file has every week. The other three match their tables.
-- Business hours are the same on every work day, in whole hours, and cannot run past midnight. You can pick which days of the week count, but not different hours for different days. Public holidays count as working days. The day by hour grid places leads by the hour they arrived whether or not it is in business hours.
+- A download holds what the page shows at that moment, with the settings picked then. The two breakdown files and the missed leads file have every row, and the weeks file has every week. The other three match their tables.
+- Business hours are the same on every work day, in whole hours, and cannot run past midnight. You can pick which days of the week count, but not different hours for different days. Public holidays count as working days unless you type them in "Holidays to skip". The tool has no built-in holiday calendar and a holiday is always a whole day, never a half day. The day by hour grid places leads by the hour they arrived whether or not it is in business hours.
 - The missed list needs a target from 1 minute to one year. It checks leads against the target in the form, in whichever time is being counted, so it changes when you turn business hours on. The row number counts the rows the reader kept: blank lines are not counted, and a cell with a line break inside it is still one row. The list is not worked out again while the target box is empty or not valid.
 - The weeks are named by their Monday and always run Monday to Sunday. The sentence above the table compares two single weeks. It is not a fitted trend.
+- The rep and source columns are picked by column name only. A file that names them some other way needs you to pick them. There are two breakdowns, not more, and they are not crossed: there is no table of each rep within each source.
 - The breakdown shows the 20 slowest values. A value longer than 60 characters is cut short on the page.
 - Staffing by hour averages each block over the weeks in the file. A few weeks of data gives a rough average, and a block with a single lead still shows 1 rep. It assumes leads arrive at random and evenly inside each four hour block. Blocks are fixed: 12 am, 4 am, 8 am, and so on.
 - The slowest block is only named when a day and four hour block has at least 5 leads.
@@ -289,16 +296,17 @@ A calculator runs on estimates. The real version measures response time from you
 
 ## More free GTM tools
 
-This is one of seven open source tools in the same series. Each one is free, has no signup, and keeps your data on your machine.
+This is one of eight open source tools in the same series. Each one is free, has no signup, and keeps your data on your machine.
 
 | Tool | What it does | Code |
 |---|---|---|
 | [CRM Dedupe Auditor](https://seankhenry.com/tools/crm-dedupe-auditor) | Finds likely duplicate records in a CRM export and says why each pair matched. Runs in the browser. | [Source](https://github.com/shenrydev/crm-dedupe-auditor) |
 | [Rev Share and Payout Calculator](https://seankhenry.com/tools/rev-share-payout-calculator) | Partner payouts, tiers, holds and statements from one file. Runs in the browser. | [Source](https://github.com/shenrydev/rev-share-payout-calculator) |
 | [Dedupe CLI](https://seankhenry.com/tools/dedupe-cli) | The duplicate finder as a terminal command, with merge plans and cleaned files. | [Source](https://github.com/shenrydev/Dedupe-CLI) |
-| [GTM Agent Skills](https://seankhenry.com/tools/gtm-agent-skills) | Ten skills that teach a coding agent common RevOps jobs. | [Source](https://github.com/shenrydev/gtm-agent-skills) |
-| [GTM MCP Server](https://seankhenry.com/tools/gtm-mcp-server) | A read-only local MCP server with ten tools for CRM exports. | [Source](https://github.com/shenrydev/GTMMCPserver) |
+| [GTM Agent Skills](https://seankhenry.com/tools/gtm-agent-skills) | Twelve skills that teach a coding agent common RevOps jobs. | [Source](https://github.com/shenrydev/gtm-agent-skills) |
+| [GTM MCP Server](https://seankhenry.com/tools/gtm-mcp-server) | A read-only local MCP server with thirteen tools for CRM exports. | [Source](https://github.com/shenrydev/GTMMCPserver) |
 | [RevOps Plugin for Claude Code](https://seankhenry.com/tools/revops-plugin) | The skills, an analyst agent and the server in one install. | [Source](https://github.com/shenrydev/RevOpspluginforClaudeCode) |
+| [Awesome GTM Engineering](https://seankhenry.com/tools/awesome-gtm-engineering) | A curated list of open source GTM tools, with the license on every entry. | [Source](https://github.com/shenrydev/awesome-gtm-engineering) |
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
