@@ -747,6 +747,31 @@ details + details,
   overflow-wrap: anywhere;
 }
 
+/* The holidays to skip. Sized like the other fields, and it only grows downward. */
+#real-holidays {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+#real-holidays:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#real-holidays[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 /* Business hours beside clock time, the leads that missed the target, and the weeks. */
 #real-clock,
 #real-missed,

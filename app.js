@@ -902,7 +902,36 @@
     var close = Number(byId("real-close").value);
     byId("real-hours-fields").hidden = !business;
     byId("real-day-fields").hidden = !business || !custom;
-    var counted = hourName(open) + " to " + hourName(close) + ", " + dayList(days);
+    // Holidays are typed dates. Only dates that can be read are used, and the
+    // note under the field names any entry that could not be.
+    var holidays = window.SpeedToLead.parseHolidays(String(byId("real-holidays").value));
+    var holidayNote = "";
+    if (!holidays.ok) holidayNote = holidays.message;
+    else if (holidays.days.length > 0 || holidays.bad.length > 0) {
+      var offDays = holidays.days.filter(function (day) {
+        return !days[(day + 3) % 7];
+      }).length;
+      holidayNote =
+        (holidays.days.length > 0
+          ? count.format(holidays.days.length) + (holidays.days.length === 1 ? " holiday" : " holidays") + " read: " +
+            holidays.dates.slice(0, 12).join(", ") + (holidays.dates.length > 12 ? ", and " + count.format(holidays.dates.length - 12) + " more" : "") + "."
+          : "No holiday could be read.") +
+        (offDays > 0
+          ? " " + count.format(offDays) + (offDays === 1 ? " falls" : " fall") + " on a day off, so " + (offDays === 1 ? "it changes" : "they change") + " nothing."
+          : "") +
+        (holidays.repeats > 0 ? " " + count.format(holidays.repeats) + (holidays.repeats === 1 ? " repeat was" : " repeats were") + " dropped." : "") +
+        (holidays.bad.length > 0 ? " Not read and not used: " + holidays.bad.join(", ") + ". Write each date like 2026-12-25." : "");
+    }
+    byId("real-holidays-note").textContent = holidayNote;
+    byId("real-holidays").setAttribute("aria-invalid", !holidays.ok || holidays.bad.length > 0 ? "true" : "false");
+    var skipped = holidays.ok
+      ? holidays.days.filter(function (day) {
+          return days[(day + 3) % 7];
+        }).length
+      : 0;
+    var counted =
+      hourName(open) + " to " + hourName(close) + ", " + dayList(days) +
+      (skipped > 0 ? ", skipping " + count.format(skipped) + (skipped === 1 ? " holiday" : " holidays") : "");
     byId("real-hours-help").textContent = business
       ? "Only time from " + counted +
         ", counts. A lead that arrives at night starts its clock when those hours next open, so a reply 10 minutes after " +
@@ -916,13 +945,18 @@
         return { created: cellText(row, created), responded: cellText(row, responded) };
       }),
       business
-        ? { hours: { start: open, end: close, days: days }, offsetMinutes: realZone }
+        ? { hours: { start: open, end: close, days: days, holidays: holidays.days }, offsetMinutes: realZone }
         : { offsetMinutes: realZone },
     );
     if (!times.ok) return { message: times.message };
     times.whenColumn = created;
     times.business = business;
     times.counted = counted;
+    times.holidayDates = business
+      ? holidays.dates.filter(function (date, index) {
+          return days[(holidays.days[index] + 3) % 7];
+        })
+      : [];
     return times;
   }
 
@@ -938,6 +972,9 @@
         : "") +
       (times.dayFirst ? " Dates were read as day first." : "") +
       (times.business ? " Only business hours are counted." : "") +
+      (times.business && times.holidayDates.length > 0
+        ? " " + count.format(times.holidayDates.length) + (times.holidayDates.length === 1 ? " holiday is" : " holidays are") + " skipped."
+        : "") +
       zoneNote()
     );
   }
@@ -1297,6 +1334,11 @@
       stamps: stamps,
       business: !!(stamps && read.business),
       hours: stamps && read.business ? read.counted : "",
+      holidays:
+        stamps && read.business && read.holidayDates.length > 0
+          ? read.holidayDates.slice(0, 12).join(", ") +
+            (read.holidayDates.length > 12 ? ", and " + count.format(read.holidayDates.length - 12) + " more" : "")
+          : "",
       zone: realZone === null ? "" : window.SpeedToLead.offsetLabel(realZone),
     };
     byId("real-apply").disabled = false;
@@ -1614,6 +1656,7 @@
       var facts = [];
       if (stats.target) facts.push(["Target", stats.target]);
       if (stats.stamps) facts.push(["Time counted", stats.business ? "business hours, " + stats.hours : "by the clock, every minute"]);
+      if (stats.holidays) facts.push(["Holidays skipped", stats.holidays]);
       if (stats.zone) facts.push(["Times moved to", stats.zone]);
       facts.push(["Leads read", stats.rows]);
       facts.push([stats.stamps ? "Response times worked out" : "Leads with a response time", stats.counted]);

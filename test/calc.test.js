@@ -1528,3 +1528,118 @@ test("the weeks download has a row for each week", () => {
   assert.equal(trendExport(null).length, 1);
   assert.equal(trendExport({ ok: false }).length, 1);
 });
+
+// Holidays that business hours skip
+test("holidays are read from typed dates, and nothing else is guessed", () => {
+  const { parseHolidays } = require("../calc.js");
+  assert.deepEqual(parseHolidays(""), { ok: true, days: [], dates: [], bad: [], repeats: 0 });
+  assert.deepEqual(parseHolidays("   \n "), { ok: true, days: [], dates: [], bad: [], repeats: 0 });
+  assert.deepEqual(parseHolidays(null).days, []);
+  const day = Date.UTC(2026, 11, 25) / 86400000;
+  assert.deepEqual(parseHolidays("2026-12-25").days, [day]);
+  // Commas, semicolons, spaces and both kinds of line break all split dates. The list comes back oldest first.
+  const many = parseHolidays("2027-01-01, 2026-12-25;2026-11-26\r\n2026-12-25\n\t2026-07-03 ");
+  assert.equal(many.ok, true);
+  assert.deepEqual(many.dates, ["2026-07-03", "2026-11-26", "2026-12-25", "2027-01-01"]);
+  assert.equal(many.repeats, 1);
+  assert.deepEqual(many.bad, []);
+  // Only one way of writing a date is read. A date that does not exist is not moved to a nearby day.
+  const bad = parseHolidays("12/25/2026 2026-02-30 2026-13-01 2026-1-5 25.12.2026 xmas 1969-12-25 2201-01-01 2028-02-29");
+  assert.deepEqual(bad.dates, ["2028-02-29"]);
+  assert.deepEqual(bad.bad, ["12/25/2026", "2026-02-30", "2026-13-01", "2026-1-5", "25.12.2026", "and more"]);
+  // A long entry is cut before it is shown.
+  assert.deepEqual(parseHolidays("x".repeat(500)).bad, ["x".repeat(20) + "..."]);
+});
+
+test("the holiday list has a size limit", () => {
+  const { parseHolidays, MAX_HOLIDAYS } = require("../calc.js");
+  assert.equal(MAX_HOLIDAYS, 400);
+  const dates = [];
+  for (let i = 0; i < 401; i++) dates.push(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
+  assert.equal(parseHolidays(dates.slice(0, 400).join(" ")).days.length, 400);
+  const over = parseHolidays(dates.join(" "));
+  assert.equal(over.ok, false);
+  assert.deepEqual(over.days, []);
+  assert.match(over.message, /more than 400 holidays/);
+  const long = parseHolidays("2026-12-25 ".repeat(1000));
+  assert.equal(long.ok, false);
+  assert.match(long.message, /too long/);
+});
+
+test("no minute of a holiday counts toward business hours", () => {
+  const day = (text) => Date.parse(text + "T00:00:00Z") / 86400000;
+  const hours = { start: 9, end: 17, weekdaysOnly: true, holidays: [day("2026-03-06")] };
+  const plain = { start: 9, end: 17, weekdaysOnly: true };
+  // 2026-03-06 is a Friday. Thursday 4 pm to Monday 10 am is 1 hour, then 8 hours of Friday, then 1 hour.
+  assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours: plain }), 600);
+  assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours }), 120);
+  // Created on the holiday: the clock starts when business hours next open, on Monday.
+  assert.equal(minutesBetween("2026-03-06 10:00", "2026-03-09 09:10", { hours }), 10);
+  // Answered on the holiday: only the time before it counts.
+  assert.equal(minutesBetween("2026-03-05 16:30", "2026-03-06 12:00", { hours }), 30);
+  // Created and answered on the holiday: nothing counts.
+  assert.equal(minutesBetween("2026-03-06 10:00", "2026-03-06 15:00", { hours }), 0);
+  // A holiday outside the gap changes nothing, and neither does one on a day off.
+  assert.equal(minutesBetween("2026-03-09 16:00", "2026-03-10 10:00", { hours }), 120);
+  const weekend = { start: 9, end: 17, weekdaysOnly: true, holidays: [day("2026-03-07"), day("2026-03-08")] };
+  assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours: weekend }), 600);
+  // The same holiday listed twice is skipped once.
+  const twice = { start: 9, end: 17, weekdaysOnly: true, holidays: [day("2026-03-06"), day("2026-03-06")] };
+  assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours: twice }), 120);
+  // An empty list is the same as no list.
+  assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours: { start: 9, end: 17, weekdaysOnly: true, holidays: [] } }), 600);
+});
+
+test("business hours with holidays match a count made one minute at a time", () => {
+  const day = (text) => Date.parse(text + "T00:00:00Z") / 86400000;
+  const days = [false, true, true, true, true, true, false]; // Tuesday to Saturday
+  const holidays = ["2026-03-03", "2026-03-07", "2026-03-08", "2026-03-18", "2026-03-19", "2026-04-01"].map(day);
+  const hours = { start: 8, end: 18, days, holidays };
+  const closed = new Set(holidays);
+  const stamp = (minutes) => new Date(minutes * 60000).toISOString().slice(0, 16).replace("T", " ");
+  const slow = (from, to) => {
+    let total = 0;
+    for (let minute = from; minute < to; minute++) {
+      const dayNumber = Math.floor(minute / 1440);
+      const inDay = minute - dayNumber * 1440;
+      if (days[(dayNumber + 3) % 7] && !closed.has(dayNumber) && inDay >= 480 && inDay < 1080) total += 1;
+    }
+    return total;
+  };
+  // Fixed arithmetic picks the pairs, so every run checks the same ones.
+  const base = day("2026-02-27") * 1440;
+  let seed = 7;
+  const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let i = 0; i < 300; i++) {
+    const from = base + Math.floor(next() * 40 * 1440);
+    const to = from + Math.floor(next() * next() * 12 * 1440);
+    assert.equal(minutesBetween(stamp(from), stamp(to), { hours }), slow(from, to), `${stamp(from)} to ${stamp(to)}`);
+  }
+});
+
+test("a bad holiday list is refused, and response times report the holidays that count", () => {
+  for (const holidays of ["2026-03-06", [1.5], ["20518"], [NaN], new Array(401).fill(20518)]) {
+    const hours = { start: 9, end: 17, weekdaysOnly: true, holidays };
+    assert.equal(minutesBetween("2026-03-05 16:00", "2026-03-09 10:00", { hours }), null);
+    assert.equal(responseTimes([{ created: "2026-03-05 16:00", responded: "2026-03-09 10:00" }], { hours }).ok, false);
+  }
+  const friday = Date.parse("2026-03-06T00:00:00Z") / 86400000;
+  const records = [
+    { created: "2026-03-05 16:00", responded: "2026-03-09 10:00" },
+    { created: "2026-03-06 10:00", responded: "2026-03-06 10:20" },
+  ];
+  const times = responseTimes(records, { hours: { start: 9, end: 17, weekdaysOnly: true, holidays: [friday, friday + 1] } });
+  assert.equal(times.ok, true);
+  assert.deepEqual(times.minutes, [120, 0]);
+  // Clock time is never changed by a holiday.
+  assert.deepEqual(times.clock, [5400, 20]);
+  // Saturday is already a day off, so one holiday counts.
+  assert.equal(times.holidays, 1);
+  assert.equal(responseTimes(records, {}).holidays, 0);
+  // With a time zone, the holiday is a day in the moved time. 2026-03-06 03:00 UTC is still Thursday at UTC-05:00.
+  const moved = responseTimes([{ created: "2026-03-06 03:00", responded: "2026-03-06 15:00" }], {
+    hours: { start: 9, end: 23, weekdaysOnly: true, holidays: [friday] },
+    offsetMinutes: -300,
+  });
+  assert.deepEqual(moved.minutes, [60]);
+});

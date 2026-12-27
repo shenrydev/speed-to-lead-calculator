@@ -508,7 +508,80 @@
       for (var i = 0; i < 7; i++) if (typeof hours.days[i] !== "boolean") return "Each work day must be on or off.";
       if (hours.days.indexOf(true) === -1) return "Pick at least one work day.";
     }
+    if (hours.holidays !== undefined && hours.holidays !== null) {
+      if (!Array.isArray(hours.holidays) || hours.holidays.length > MAX_HOLIDAYS) return "Holidays must be a list of up to " + MAX_HOLIDAYS + " days.";
+      for (var h = 0; h < hours.holidays.length; h++)
+        if (!isNumber(hours.holidays[h]) || Math.floor(hours.holidays[h]) !== hours.holidays[h]) return "Each holiday must be a whole day.";
+    }
     return "";
+  }
+
+  // Holidays are dates that business hours skip: no minute of such a day
+  // counts, the same as a day off. They are typed as text, one date each, as
+  // "2026-12-25", split by commas, semicolons, spaces or line breaks. Only
+  // that one way of writing a date is read, so a date is never guessed.
+  // Returns the days as whole day numbers on the running clock, oldest first
+  // with repeats removed, the same days as text in `dates`, the entries that
+  // could not be read in `bad`, and how many repeats were dropped.
+  var MAX_HOLIDAYS = 400;
+  var MAX_HOLIDAY_TEXT = 8000;
+  function parseHolidays(text) {
+    var empty = { ok: true, days: [], dates: [], bad: [], repeats: 0 };
+    if (typeof text !== "string" || text.trim() === "") return empty;
+    if (text.length > MAX_HOLIDAY_TEXT) return { ok: false, days: [], dates: [], bad: [], repeats: 0, message: "The holiday list is too long. Keep it under " + MAX_HOLIDAY_TEXT + " characters." };
+    var seen = Object.create(null);
+    var days = [];
+    var bad = [];
+    var repeats = 0;
+    text.split(/[\s,;]+/).forEach(function (entry) {
+      if (entry === "") return;
+      var parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry);
+      var day = null;
+      if (parts) {
+        var year = Number(parts[1]);
+        var month = Number(parts[2]);
+        var date = new Date(Date.UTC(year, month - 1, Number(parts[3])));
+        // Building the date and reading it back rejects days like February 30.
+        if (year >= 1970 && year <= 2200 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === Number(parts[3]))
+          day = Math.floor(date.getTime() / 86400000);
+      }
+      if (day === null) {
+        // Only a short, fixed number of unreadable entries is kept to show.
+        if (bad.length < 5) bad.push(entry.length > 20 ? entry.slice(0, 20) + "..." : entry);
+        else if (bad.length === 5) bad.push("and more");
+        return;
+      }
+      if (seen[day]) {
+        repeats += 1;
+        return;
+      }
+      seen[day] = true;
+      days.push(day);
+    });
+    if (days.length > MAX_HOLIDAYS) return { ok: false, days: [], dates: [], bad: bad, repeats: repeats, message: "That is more than " + MAX_HOLIDAYS + " holidays. Keep only the ones inside the dates in your file." };
+    days.sort(function (a, b) {
+      return a - b;
+    });
+    return { ok: true, days: days, dates: days.map(dateOfDay), bad: bad, repeats: repeats };
+  }
+
+  // The holidays that change anything: the ones that fall on a work day,
+  // oldest first with repeats removed. A holiday on a day off is already
+  // not counted.
+  function closedDays(hours, open) {
+    if (!Array.isArray(hours.holidays) || hours.holidays.length === 0) return null;
+    if (!open) open = workDays(hours);
+    var days = hours.holidays
+      .filter(function (day) {
+        return open[(((day + 3) % 7) + 7) % 7];
+      })
+      .sort(function (a, b) {
+        return a - b;
+      })
+      .filter(function (day, index, list) {
+        return index === 0 || list[index - 1] !== day;
+      });
+    return days.length ? days : null;
   }
 
   // The seven work days of usable business hours, Monday first.
@@ -520,9 +593,12 @@
 
   // Working minutes from the start of the running clock up to `at`. Day 0 of
   // the clock is a Thursday. Whole weeks are counted in one step, so this
-  // takes the same time for a gap of an hour or of ten years.
-  function workedUntil(at, hours, open) {
+  // takes the same time for a gap of an hour or of ten years. `closed` is the
+  // list from closedDays(): each holiday before `at` takes one work day off
+  // the count, and on a holiday itself nothing counts.
+  function workedUntil(at, hours, open, closed) {
     if (!open) open = workDays(hours);
+    if (closed === undefined) closed = closedDays(hours, open);
     var perDay = (hours.end - hours.start) * 60;
     var day = Math.floor(at / 1440);
     var perWeek = 0;
@@ -531,6 +607,18 @@
     var days = weeks * perWeek;
     for (var d = weeks * 7; d < day; d++) if (open[(d + 3) % 7]) days += 1;
     var today = open[(day + 3) % 7] ? Math.min(Math.max(at - day * 1440 - hours.start * 60, 0), perDay) : 0;
+    if (closed) {
+      // How many holidays fall before today, found by halving the list.
+      var low = 0;
+      var high = closed.length;
+      while (low < high) {
+        var middle = (low + high) >> 1;
+        if (closed[middle] < day) low = middle + 1;
+        else high = middle;
+      }
+      days -= low;
+      if (low < closed.length && closed[low] === day) today = 0;
+    }
     return days * perDay + today;
   }
 
@@ -573,6 +661,7 @@
       dayFirst = detectDayFirst(texts);
     }
     var open = hours ? workDays(hours) : null;
+    var closed = hours ? closedDays(hours, open) : null;
     var minutes = [];
     var clock = [];
     var never = [];
@@ -595,7 +684,7 @@
         else if (end.minutes < start.minutes) backwards += 1;
         else {
           plain = end.minutes - start.minutes;
-          value = hours ? workedUntil(end.minutes, hours, open) - workedUntil(start.minutes, hours, open) : plain;
+          value = hours ? workedUntil(end.minutes, hours, open, closed) - workedUntil(start.minutes, hours, open, closed) : plain;
           answered += 1;
         }
       }
@@ -613,6 +702,7 @@
       badDates: badDates,
       backwards: backwards,
       dayFirst: dayFirst,
+      holidays: closed ? closed.length : 0,
     };
   }
 
@@ -1227,6 +1317,8 @@
     parseWhen: parseWhen,
     parseStamp: parseStamp,
     minutesBetween: minutesBetween,
+    parseHolidays: parseHolidays,
+    MAX_HOLIDAYS: MAX_HOLIDAYS,
     responseTimes: responseTimes,
     groupBreakdown: groupBreakdown,
     arrivalSpan: arrivalSpan,

@@ -1257,3 +1257,114 @@ test("hostile file text in the Markdown summary is escaped and cut short", () =>
   assert.ok(tableRows.length > 0);
   assertOnlyPlainText(page, "evil.example");
 });
+
+// Holidays that business hours skip
+test("the holidays field is a labelled text box with a note under it", () => {
+  assert.match(html, /<label for="real-holidays">[^<]+<\/label>\s*<textarea id="real-holidays"[^>]*aria-describedby="real-holidays-help real-holidays-note"/);
+  assert.match(html, /<p class="help" id="real-holidays-note" aria-live="polite"><\/p>/);
+  const css = read("style.css");
+  const part = css.slice(css.indexOf("/* The holidays to skip"), css.indexOf("/* Business hours beside clock time"));
+  assert.ok(part.length > 0);
+  assert.doesNotMatch(part, /\d{3,}px/);
+});
+
+test("a holiday in the sample changes business hours time and nothing else", () => {
+  const page = openPage();
+  const rows = (id) => page.get(id).children.map((row) => row.children.map((cell) => cell.text));
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  // With every hour counted the field is not read, so a holiday changes nothing.
+  const byClock = page.get("real-result").textContent;
+  page.pick("real-holidays", "2026-03-06");
+  assert.equal(page.get("real-result").textContent, byClock);
+  page.pick("real-holidays", "");
+  page.pick("real-hours", "business");
+  assert.equal(page.get("real-holidays-note").textContent, "");
+  assert.match(page.get("real-result").textContent, /Median 29 min\. Average 40 min\./);
+  assert.doesNotMatch(page.get("real-result").textContent, /holiday/);
+  const clockBefore = rows("real-clock-rows").map((row) => row[2]);
+  const weeksBefore = rows("real-trend-rows");
+
+  // 2026-03-06 is a Friday in the sample's first week.
+  page.pick("real-holidays", "2026-03-06");
+  assert.equal(page.get("real-holidays-note").textContent, "1 holiday read: 2026-03-06.");
+  assert.equal(page.get("real-holidays").attributes["aria-invalid"], "false");
+  assert.match(page.get("real-hours-help").textContent, /9 am to 5 pm, Monday to Friday, skipping 1 holiday, counts/);
+  assert.match(page.get("real-result").textContent, /Only business hours are counted\. 1 holiday is skipped\. Median 28 min\. Average 38\.9 min\./);
+  assert.match(page.get("real-result").textContent, /^Made-up sample\. 359 response times/);
+  assert.match(page.get("real-clock-note").textContent, /Business hours counts only 9 am to 5 pm, Monday to Friday, skipping 1 holiday\./);
+  // Clock time is the same as before. Business hours time is not.
+  assert.deepEqual(rows("real-clock-rows").map((row) => row[2]), clockBefore);
+  assert.deepEqual(rows("real-clock-rows")[0], ["Median", "28 min", "47 min"]);
+  // Only the week with the holiday in it moves.
+  const weeksAfter = rows("real-trend-rows");
+  assert.deepEqual(weeksAfter[0], ["2026-03-02", "89", "17 min", "24.7%", "1"]);
+  assert.deepEqual(weeksAfter.slice(1), weeksBefore.slice(1));
+  assert.equal(page.get("real-missed-count").textContent, "321 of 363 leads missed the 5 min target, which is 88.4%: 317 answered late and 4 never answered.");
+
+  // A holiday on a day off, a repeat, and two entries that are not dates.
+  page.pick("real-holidays", "2026-03-06, 2026-03-07 2026-03-06\n2026-02-30 xmas");
+  assert.equal(
+    page.get("real-holidays-note").textContent,
+    "2 holidays read: 2026-03-06, 2026-03-07. 1 falls on a day off, so it changes nothing. 1 repeat was dropped. " +
+      "Not read and not used: 2026-02-30, xmas. Write each date like 2026-12-25.",
+  );
+  assert.equal(page.get("real-holidays").attributes["aria-invalid"], "true");
+  assert.match(page.get("real-result").textContent, /1 holiday is skipped\. Median 28 min\./);
+  // With Saturday ticked as a work day, the Saturday holiday counts too.
+  page.pick("real-days", "all");
+  assert.match(page.get("real-hours-help").textContent, /every day, skipping 2 holidays, counts/);
+
+  // The Markdown summary names the holidays.
+  page.pick("real-days", "weekdays");
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.ok(text.includes("- **Time counted:** business hours, 9 am to 5 pm, Monday to Friday, skipping 1 holiday\n"));
+  assert.ok(text.includes("- **Holidays skipped:** 2026-03-06\n"));
+  // Back to every hour: no holiday is mentioned anywhere.
+  page.pick("real-hours", "all");
+  assert.equal(page.get("real-result").textContent, byClock);
+  page.get("real-markdown").fire("click");
+  assert.doesNotMatch(page.get("real-markdown-box-text").value, /[Hh]oliday/);
+  assertOnlyPlainText(page);
+});
+
+test("hostile or huge text in the holidays field is never used and never reaches an attribute", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  const clean = page.get("real-result").textContent;
+  page.pick("real-holidays", hostile.join(" "));
+  assert.equal(page.get("real-result").textContent, clean);
+  assert.match(page.get("real-holidays-note").textContent, /^No holiday could be read\. Not read and not used: /);
+  assert.equal(page.get("real-holidays-note").children.length, 0);
+  assertOnlyPlainText(page);
+  // A long entry is cut before it is shown, and at most five are named.
+  page.pick("real-holidays", ("y".repeat(300) + " ").repeat(20));
+  assert.ok(page.get("real-holidays-note").textContent.length < 300);
+  assert.equal(page.get("real-result").textContent, clean);
+  // Too much text, or too many dates, is refused whole and no holiday is skipped.
+  page.pick("real-holidays", "2026-03-06 ".repeat(1000));
+  assert.match(page.get("real-holidays-note").textContent, /too long/);
+  assert.equal(page.get("real-result").textContent, clean);
+  const dates = [];
+  for (let i = 0; i < 401; i++) dates.push(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
+  page.pick("real-holidays", dates.join(","));
+  assert.match(page.get("real-holidays-note").textContent, /more than 400 holidays/);
+  assert.equal(page.get("real-result").textContent, clean);
+  assert.equal(page.get("real-holidays").attributes["aria-invalid"], "true");
+  // 400 holidays on a 200,000 row file still finishes quickly.
+  const lines = ["created_at,first_response_at"];
+  for (let i = 0; i < 200000; i++) {
+    const day = String(1 + (i % 28)).padStart(2, "0");
+    lines.push(`2026-03-${day} 09:00,2026-04-${day} 10:00`);
+  }
+  page.load(lines.join("\n"));
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  const started = Date.now();
+  page.pick("real-holidays", dates.slice(0, 400).join(","));
+  assert.ok(Date.now() - started < 5000, "400 holidays took too long");
+  assert.match(page.get("real-result").textContent, /holidays are skipped/);
+});
