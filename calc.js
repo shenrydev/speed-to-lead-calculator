@@ -898,6 +898,21 @@
     return SHARE_BANDS.length - 1;
   }
 
+  // The share within target as the percent to show, with `places` decimals.
+  // Rounding must not move a share up into the next band or call it 100%
+  // while a lead missed: 26 of 29 is 89.66%, which is in the 75% to 90% band,
+  // so it is written as 89% and not 90%. Where plain rounding would do that,
+  // the percent is cut short instead. Null when there are no leads.
+  function sharePercent(within, leads, places) {
+    if (!isNumber(within) || !isNumber(leads) || leads <= 0 || within < 0 || within > leads) return null;
+    var scale = Math.pow(10, places === 1 ? 1 : 0);
+    var exact = (within * 100 * scale) / leads;
+    var shown = Math.round(exact);
+    if (shown > exact && shareBandOf(shown / (100 * scale)) !== shareBandOf(within / leads)) shown = Math.floor(exact);
+    if (shown >= 100 * scale && within < leads) shown = Math.floor(exact);
+    return shown / scale;
+  }
+
   // Counts leads by the day and hour they were created, and works out how
   // much calendar the file covers from the earliest and latest dates in it.
   // Every lead with a readable date counts, answered or not. `occurrences`
@@ -1403,7 +1418,7 @@
     grid.cells.forEach(function (cells, day) {
       cells.forEach(function (cell, hour) {
         var row = [grid.days[day], hour, cell.count, cell.median === null ? "" : rounded(cell.median, 2)];
-        if (shares) row.push(cell.never, cell.within, cell.share === null ? "" : rounded(cell.share * 100, 1));
+        if (shares) row.push(cell.never, cell.within, cell.share === null ? "" : sharePercent(cell.within, cell.count + cell.never, 1));
         rows.push(row);
       });
     });
@@ -1467,6 +1482,7 @@
     staffingByBlock: staffingByBlock,
     detectDayFirst: detectDayFirst,
     arrivalGrid: arrivalGrid,
+    sharePercent: sharePercent,
     payback: payback,
     solveTarget: solveTarget,
     erlangC: erlangC,

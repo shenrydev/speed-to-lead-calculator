@@ -1877,3 +1877,61 @@ test("odd group values sort as plain text and never break the order", () => {
   assert.deepEqual(rows.slice(1).map((row) => row[0]), [10, 8, 7, 6, 5, 4, 2]);
   assert.equal(readCsv(writeCsv(missedExport(list, "owner"))).rows.filter((row) => row[1] === "'=1+1").length, 1);
 });
+
+test("the shown share never rounds up into the next band or to 100% with a miss", () => {
+  const { sharePercent } = require("../calc.js");
+  // 26 of 29 is 89.66%, in the 75% to 90% band, so it is not written as 90%.
+  assert.equal(sharePercent(26, 29), 89);
+  assert.equal(sharePercent(26, 29, 1), 89.7);
+  // One miss in 200 or in 2,000 is not 100%.
+  assert.equal(sharePercent(199, 200), 99);
+  assert.equal(sharePercent(1999, 2000, 1), 99.9);
+  assert.equal(sharePercent(200, 200), 100);
+  assert.equal(sharePercent(200, 200, 1), 100);
+  // Every band edge: just under it stays under, on it stays on.
+  for (const edge of [10, 25, 50, 75, 90]) {
+    assert.equal(sharePercent(edge * 100 - 4, 10000), edge - 1, `just under ${edge}`);
+    assert.equal(sharePercent(edge * 100 - 4, 10000, 1), edge - 0.1, `just under ${edge}, one place`);
+    assert.equal(sharePercent(edge, 100), edge);
+  }
+  // Away from an edge the percent is rounded the usual way.
+  assert.equal(sharePercent(1, 8), 13);
+  assert.equal(sharePercent(1, 3, 1), 33.3);
+  assert.equal(sharePercent(2, 3), 67);
+  assert.equal(sharePercent(0, 3), 0);
+  // The shown percent always sits in the band the cell is shaded with.
+  const edges = [0.9, 0.75, 0.5, 0.25, 0.1, 0];
+  const bandOf = (share) => edges.findIndex((edge) => share >= edge);
+  for (let leads = 1; leads <= 120; leads++)
+    for (let within = 0; within <= leads; within++)
+      for (const places of [0, 1]) {
+        const shown = sharePercent(within, leads, places);
+        assert.equal(bandOf(shown / 100), bandOf(within / leads), `${within} of ${leads}`);
+        if (within < leads) assert.ok(shown < 100, `${within} of ${leads}`);
+      }
+  for (const bad of [
+    [1, 0],
+    [2, 1],
+    [-1, 5],
+    [NaN, 5],
+    ["1", 5],
+    [1, Infinity],
+  ])
+    assert.equal(sharePercent(bad[0], bad[1]), null);
+});
+
+test("the grid and its download show 26 of 29 in the band it is shaded with", () => {
+  const records = [];
+  for (let i = 0; i < 29; i++) records.push({ when: "2026-03-02 09:00", minutes: i < 26 ? 1 : 60 });
+  const grid = arrivalGrid(records, { targetMinutes: 5 });
+  assert.equal(grid.cells[0][9].shareBand, 1);
+  const { sharePercent } = require("../calc.js");
+  assert.equal(sharePercent(grid.cells[0][9].within, 29), 89);
+  // 1,999 of 2,000 would round to 100.0 in the download.
+  const many = [];
+  for (let i = 0; i < 2000; i++) many.push({ when: "2026-03-02 09:00", minutes: i < 1999 ? 1 : 60 });
+  assert.equal(gridExport(arrivalGrid(many, { targetMinutes: 5 }))[1 + 9][6], 99.9);
+  const edge = [];
+  for (let i = 0; i < 10000; i++) edge.push({ when: "2026-03-02 09:00", minutes: i < 8996 ? 1 : 60 });
+  assert.equal(gridExport(arrivalGrid(edge, { targetMinutes: 5 }))[1 + 9][6], 89.9);
+});

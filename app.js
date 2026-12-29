@@ -773,7 +773,7 @@
       : worst
         ? "Block that missed the " + duration(grid.target) + " target most, with at least " + grid.minLeads + " leads: " + worst.dayName + ", " +
           hourName(worst.startHour) + " to " + hourName(worst.endHour) + ". " + count.format(worst.within) + " of " + leadWord(worst.leads) +
-          " answered within the target, which is " + percent(worst.share * 100) + "."
+          " answered within the target, which is " + window.SpeedToLead.sharePercent(worst.within, worst.leads, 1) + "%."
         : "No day and four hour block has " + grid.minLeads + " or more leads, so no block is named.";
     byId("real-heat-title").textContent = showCount
       ? "Leads by day and hour"
@@ -830,7 +830,7 @@
           showShare
             ? all === 0
               ? ""
-              : Math.round(data.share * 100) + "%"
+              : window.SpeedToLead.sharePercent(data.within, all) + "%"
             : data.count === 0
               ? ""
               : showCount
