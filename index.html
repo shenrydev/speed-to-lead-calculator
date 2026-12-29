@@ -282,6 +282,7 @@
                   <select id="real-show">
                     <option value="median">Median response time</option>
                     <option value="count">Number of leads</option>
+                    <option value="share">Share answered within target</option>
                   </select>
                 </div>
                 <p class="help" id="real-when-help">
@@ -381,6 +382,17 @@
               <div id="real-missed" hidden>
                 <h3 id="real-missed-title">Leads that missed the target</h3>
                 <p id="real-missed-count" class="heat-slowest" aria-live="polite"></p>
+                <div class="field" id="real-missed-sort-field">
+                  <label for="real-missed-sort">Sort the list by</label>
+                  <select id="real-missed-sort" aria-describedby="real-missed-note">
+                    <option value="slowest">Response time, slowest first</option>
+                    <option value="fastest">Response time, fastest first</option>
+                    <option value="row">Row in the file, first to last</option>
+                    <option value="row-desc">Row in the file, last to first</option>
+                    <option value="group" id="real-missed-sort-group">Group value, A to Z</option>
+                    <option value="group-desc" id="real-missed-sort-group-desc">Group value, Z to A</option>
+                  </select>
+                </div>
                 <div id="real-missed-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-missed-title">
                   <table id="real-missed-table" class="groups" aria-labelledby="real-missed-title" aria-describedby="real-missed-note">
                     <thead id="real-missed-head"></thead>

@@ -722,13 +722,15 @@
   }
 
   // The day by hour grid. Every cell carries its figure as text, so the
-  // shading is never the only way to read it.
+  // shading is never the only way to read it. `never` marks the leads that
+  // were never answered, which count as a miss in the share within target.
   var lastGrid = null;
-  function renderHeat(values, column, dayFirst) {
+  var HEAT_KEY = "Each cell is the hour a lead arrived. m is minutes, h is hours, d is days. An empty cell had no leads. Stronger shading means slower:";
+  function renderHeat(values, column, dayFirst, never) {
     lastGrid = null;
     byId("real-heat-save").disabled = true;
     byId("real-heat-save-status").textContent = "";
-    var options = { offsetMinutes: realZone };
+    var options = { offsetMinutes: realZone, targetMinutes: numberFrom("targetMinutes") };
     // With two timestamps, both columns settle the date order together.
     if (typeof dayFirst === "boolean") options.dayFirst = dayFirst;
     var note = byId("real-heat-note");
@@ -738,7 +740,7 @@
     if (!realFile || !(column >= 0)) return;
     var grid = window.SpeedToLead.arrivalGrid(
       realFile.rows.map(function (row, index) {
-        return { when: String(row[column] === undefined ? "" : row[column]), minutes: values[index] };
+        return { when: String(row[column] === undefined ? "" : row[column]), minutes: values[index], never: !!(never && never[index]) };
       }),
       options,
     );
@@ -756,13 +758,33 @@
       (grid.dayFirst ? " Dates were read as day first." : "") +
       zoneNote();
     var slowest = grid.slowest;
-    byId("real-heat-slowest").textContent = slowest
+    var slowestLine = slowest
       ? "Slowest block with at least " + grid.minLeads + " leads: " + slowest.dayName + ", " + hourName(slowest.startHour) + " to " +
         hourName(slowest.endHour) + ". Median " + duration(slowest.median) + " across " + count.format(slowest.count) + " leads."
       : "No day and four hour block has " + grid.minLeads + " or more leads, so no slowest block is named.";
 
     var showCount = byId("real-show").value === "count";
-    byId("real-heat-title").textContent = showCount ? "Leads by day and hour" : "Median response time by day and hour";
+    // The share within target needs a target. Without one the grid shows medians and says why.
+    var askedShare = byId("real-show").value === "share";
+    var showShare = askedShare && grid.target !== null;
+    var worst = grid.worst;
+    byId("real-heat-slowest").textContent = !showShare
+      ? slowestLine
+      : worst
+        ? "Block that missed the " + duration(grid.target) + " target most, with at least " + grid.minLeads + " leads: " + worst.dayName + ", " +
+          hourName(worst.startHour) + " to " + hourName(worst.endHour) + ". " + count.format(worst.within) + " of " + leadWord(worst.leads) +
+          " answered within the target, which is " + percent(worst.share * 100) + "."
+        : "No day and four hour block has " + grid.minLeads + " or more leads, so no block is named.";
+    byId("real-heat-title").textContent = showCount
+      ? "Leads by day and hour"
+      : showShare
+        ? "Share answered within target by day and hour"
+        : "Median response time by day and hour";
+    byId("real-heat-key").textContent = showShare
+      ? "Each cell is the hour a lead arrived, and the share of its leads answered within the " + duration(grid.target) +
+        " target. A lead that was never answered counts as a miss. An empty cell had no leads. Stronger shading means a lower share:"
+      : (askedShare ? "Set a target response time from 1 minute to one year to see the share within target. Medians are shown for now. " : "") +
+        HEAT_KEY;
     var head = byId("real-heat-head");
     head.textContent = "";
     var top = make("tr");
@@ -787,13 +809,34 @@
       row.appendChild(label);
       for (var day = 0; day < 7; day++) {
         var data = grid.cells[day][hour];
-        var cell = make("td", data.count > 0 ? "heat-" + data.band : "heat-none");
+        // With a target, a cell can hold leads that were never answered and so have no median.
+        var unanswered = data.never || 0;
+        var all = data.count + unanswered;
+        var cell = make("td", showShare ? (all > 0 ? "heat-" + data.shareBand : "heat-none") : data.count > 0 ? "heat-" + data.band : "heat-none");
         var full =
           grid.days[day] + ", " + hourName(hour) + " to " + hourName(hour + 1) + ": " +
           (data.count > 0
             ? "median " + duration(data.median) + ", " + count.format(data.count) + (data.count === 1 ? " lead" : " leads")
-            : "no leads");
-        var seen = make("span", "", data.count === 0 ? "" : showCount ? count.format(data.count) : shortDuration(data.median));
+            : unanswered > 0
+              ? "no answered leads"
+              : "no leads") +
+          (unanswered > 0 ? ", " + count.format(unanswered) + " never answered" : "") +
+          (grid.target !== null && all > 0
+            ? ", " + count.format(data.within) + " of " + count.format(all) + " within the " + duration(grid.target) + " target"
+            : "");
+        var seen = make(
+          "span",
+          "",
+          showShare
+            ? all === 0
+              ? ""
+              : Math.round(data.share * 100) + "%"
+            : data.count === 0
+              ? ""
+              : showCount
+                ? count.format(data.count)
+                : shortDuration(data.median),
+        );
         seen.setAttribute("aria-hidden", "true");
         cell.appendChild(seen);
         cell.appendChild(make("span", "sr-only", full));
@@ -805,7 +848,7 @@
 
     var legend = byId("real-heat-legend");
     legend.textContent = "";
-    grid.bands.forEach(function (band, index) {
+    (showShare ? grid.shareBands : grid.bands).forEach(function (band, index) {
       var item = make("li");
       var swatch = make("span", "heat-swatch heat-" + index);
       swatch.setAttribute("aria-hidden", "true");
@@ -1089,6 +1132,17 @@
   // Every lead that missed the target, slowest first. The page shows the top
   // 20 and the download has them all. A value from the file is only ever
   // placed in a cell as plain text.
+  //
+  // "Sort the list by" is a fixed list of choices. The download follows it.
+  // The Markdown summary always has the slowest leads.
+  var MISSED_ORDER = {
+    slowest: "Slowest first. A lead that was never answered has no response time, so those come first, in the order of the file.",
+    fastest: "Fastest first, so the leads that only just missed are at the top. A lead that was never answered has no response time, so those come last.",
+    row: "In the order of the file, first row first.",
+    "row-desc": "In the order of the file, last row first.",
+    group: "By the group value, A to Z. Leads with the same value are slowest first.",
+    "group-desc": "By the group value, Z to A. Leads with the same value are slowest first.",
+  };
   var lastMissed = null;
   function missedRecords(read, column) {
     return realFile.rows.map(function (row, index) {
@@ -1110,11 +1164,18 @@
     var column = Number(byId("real-group").value);
     if (!(column >= 0) || !(column < realFile.headers.length)) column = -1;
     var target = numberFrom("targetMinutes");
-    var list = window.SpeedToLead.missedTarget(missedRecords(read, column), { targetMinutes: target, grouped: column >= 0 });
+    // The two orders by group value need a group by column. Without one they are switched off.
+    var picker = byId("real-missed-sort");
+    byId("real-missed-sort-group").disabled = column < 0;
+    byId("real-missed-sort-group-desc").disabled = column < 0;
+    if (!Object.prototype.hasOwnProperty.call(MISSED_ORDER, picker.value) || (column < 0 && /^group/.test(picker.value))) picker.value = "slowest";
+    var records = missedRecords(read, column);
+    var list = window.SpeedToLead.missedTarget(records, { targetMinutes: target, grouped: column >= 0, sort: picker.value });
     var line = byId("real-missed-count");
     var note = byId("real-missed-note");
     box.hidden = false;
     byId("real-missed-wrap").hidden = !list.ok || list.missed === 0;
+    byId("real-missed-sort-field").hidden = !list.ok || list.missed === 0;
     if (!list.ok) {
       line.textContent = list.message;
       note.textContent = "";
@@ -1130,7 +1191,7 @@
     note.textContent =
       (list.missed === 0
         ? ""
-        : "Slowest first. A lead that was never answered has no response time, so those come first, in the order of the file." +
+        : MISSED_ORDER[list.sort] +
           (list.rest > 0
             ? " The first " + count.format(list.rows.length) + " are shown. The download has all " + count.format(list.missed) + "."
             : "") +
@@ -1147,22 +1208,31 @@
       var header = realFile.headers[column];
       titles.push(header.length > 60 ? header.slice(0, 60) + "..." : header);
     }
+    // The column the list is sorted by says so, for a screen reader.
+    var sortedColumn = /^row/.test(list.sort) ? 0 : /^group/.test(list.sort) ? 1 : titles.length;
+    var sortedWay = list.sort === "fastest" || list.sort === "row" || list.sort === "group" ? "ascending" : "descending";
     var top = make("tr");
-    titles.concat(["Response time", "Late by"]).forEach(function (title) {
+    titles.concat(["Response time", "Late by"]).forEach(function (title, index) {
       var cell = make("th", "", title);
       cell.scope = "col";
+      if (index === sortedColumn) cell.setAttribute("aria-sort", sortedWay);
       top.appendChild(cell);
     });
     head.appendChild(top);
     realView.missed.titles = titles.concat(["Response time", "Late by"]);
-    list.rows.forEach(function (item) {
+    function cellsOf(item) {
       var cells = [count.format(item.row)];
       if (list.grouped) cells.push(item.group);
-      cells = cells.concat(item.never ? ["Never answered", "Not known"] : [duration(item.minutes), duration(item.late)]);
-      addRow(body, cells);
-      realView.missed.rows.push(cells);
+      return cells.concat(item.never ? ["Never answered", "Not known"] : [duration(item.minutes), duration(item.late)]);
+    }
+    list.rows.forEach(function (item) {
+      addRow(body, cellsOf(item));
     });
-    lastMissed = { read: read, column: column, target: target, business: business };
+    // The summary keeps the slowest leads, whatever order the page shows.
+    var slowestFirst =
+      list.sort === "slowest" ? list : window.SpeedToLead.missedTarget(records, { targetMinutes: target, grouped: column >= 0, limit: 5 });
+    realView.missed.rows = slowestFirst.rows.map(cellsOf);
+    lastMissed = { read: read, column: column, target: target, business: business, sort: list.sort };
     byId("real-missed-save").disabled = false;
   }
 
@@ -1321,7 +1391,7 @@
       return;
     }
     var values = read.minutes;
-    renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined);
+    renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined, read.never);
     renderGroups(read, stamps);
     renderBuckets(values, stamps ? read.neverAnswered : null);
     renderMissed(read, stamps);
@@ -1573,10 +1643,11 @@
   });
   byId("real-missed-save").addEventListener("click", function () {
     if (!lastMissed || !realFile) return;
-    // The page shows the first 20 leads. The file has them all.
+    // The page shows the first 20 leads. The file has them all, in the order picked on the page.
     var list = window.SpeedToLead.missedTarget(missedRecords(lastMissed.read, lastMissed.column), {
       targetMinutes: lastMissed.target,
       grouped: lastMissed.column >= 0,
+      sort: lastMissed.sort,
       limit: MAX_ROWS,
     });
     if (!list.ok) return;

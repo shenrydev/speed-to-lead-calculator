@@ -1033,7 +1033,8 @@ test("the day by hour grid shades with class names only and downloads what it sh
   assert.equal(page.downloads[0].name, "response-time-by-day-and-hour.csv");
   assert.equal(page.get("real-heat-save-status").textContent, "Saved response-time-by-day-and-hour.csv with 168 rows.");
   const file = parse(page.downloads[0].text);
-  assert.deepEqual(file.headers, ["Day", "Hour", "Leads", "Median (minutes)"]);
+  // The form has a target, so the file also says how each hour did against it.
+  assert.deepEqual(file.headers, ["Day", "Hour", "Leads", "Median (minutes)", "Never answered", "Within target", "Within target (%)"]);
   assert.equal(file.rows.length, 168);
   // Each row of the file is the cell at that day and hour: an empty cell has no median.
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -1483,4 +1484,268 @@ test("a file with no rep or source column picks nothing, and hostile values in t
   assert.doesNotMatch(saved, /(^|[\n,])=/);
   assert.match(page.downloads[0].link.download, /^response-time-by-second-group\.csv$/);
   assertOnlyPlainText(page);
+});
+
+// The share within target on the day by hour grid, and the order of the
+// list of leads that missed the target
+
+test("the two new choices are fixed lists with labels, and nothing on the page is sorted by a click on file text", () => {
+  const show = html.match(/<select id="real-show">([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual([...show.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["median", "count", "share"]);
+  const sort = html.match(/<select id="real-missed-sort"[^>]*>([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual([...sort.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["slowest", "fastest", "row", "row-desc", "group", "group-desc"]);
+  assert.ok(html.includes('<label for="real-missed-sort">Sort the list by</label>'));
+  // The two orders by group value can be switched off by id.
+  assert.ok(html.includes('<option value="group" id="real-missed-sort-group">'));
+  assert.ok(html.includes('<option value="group-desc" id="real-missed-sort-group-desc">'));
+  // The script never adds a choice to either list.
+  const app = read("app.js");
+  assert.doesNotMatch(app, /byId\("real-(show|missed-sort)"\)\.appendChild/);
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("the grid can show the share answered within target, as text in every cell, and the download carries it", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  const cells = () => page.get("real-heat-rows").children.flatMap((row) => row.children.slice(1));
+  const medians = cells().map((cell) => cell.className + "|" + cell.children[0].text);
+  assert.equal(page.get("real-heat-title").textContent, "Median response time by day and hour");
+  assert.match(page.get("real-heat-slowest").textContent, /^Slowest block with at least 5 leads: /);
+  // The words for a screen reader name the target in every view.
+  assert.equal(page.get("real-heat-rows").children[9].children[2].children[1].text, "Tuesday, 9 am to 10 am: median 22.5 min, 8 leads, 1 of 8 within the 5 min target");
+
+  page.pick("real-show", "share");
+  assert.equal(page.get("real-heat-title").textContent, "Share answered within target by day and hour");
+  assert.equal(
+    page.get("real-heat-slowest").textContent,
+    "Block that missed the 5 min target most, with at least 5 leads: Tuesday, 12 pm to 4 pm. 0 of 21 leads answered within the target, which is 0%.",
+  );
+  assert.match(page.get("real-heat-key").textContent, /share of its leads answered within the 5 min target\. A lead that was never answered counts as a miss\./);
+  assert.match(page.get("real-heat-key").textContent, /Stronger shading means a lower share:$/);
+  assert.deepEqual(
+    page.get("real-heat-legend").children.map((item) => item.textContent),
+    ["90% or more", "75% to 90%", "50% to 75%", "25% to 50%", "10% to 25%", "Under 10%"],
+  );
+  assert.equal(cells().length, 168);
+  page.get("real-heat-save").fire("click");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Day", "Hour", "Leads", "Median (minutes)", "Never answered", "Within target", "Within target (%)"]);
+  let leads = 0;
+  let never = 0;
+  let within = 0;
+  file.rows.forEach((row, index) => {
+    const cell = page.get("real-heat-rows").children[index % 24].children[Math.floor(index / 24) + 1];
+    const all = Number(row[2]) + Number(row[4]);
+    // The figure is text in the cell. The shading is a class from the fixed list and only repeats it.
+    assert.match(cell.className, /^heat-(none|[0-5])$/);
+    assert.equal(cell.children.length, 2);
+    assert.equal(cell.children[0].attributes["aria-hidden"], "true");
+    assert.equal(cell.children[1].className, "sr-only");
+    assert.equal(cell.title, cell.children[1].text);
+    if (all === 0) {
+      assert.equal(cell.className, "heat-none");
+      assert.equal(cell.children[0].text, "");
+      assert.equal(row[6], "");
+      assert.match(cell.children[1].text, /: no leads$/);
+    } else {
+      const share = Number(row[5]) / all;
+      assert.equal(cell.children[0].text, Math.round(share * 100) + "%");
+      assert.equal(Number(row[6]), Math.round(share * 1000) / 10);
+      assert.equal(cell.className, "heat-" + (share >= 0.9 ? 0 : share >= 0.75 ? 1 : share >= 0.5 ? 2 : share >= 0.25 ? 3 : share >= 0.1 ? 4 : 5));
+      assert.ok(cell.children[1].text.endsWith(`, ${row[5]} of ${all} within the 5 min target`));
+    }
+    leads += Number(row[2]);
+    never += Number(row[4]);
+    within += Number(row[5]);
+  });
+  // The grid agrees with the list of leads that missed the target: 363 leads, 350 missed.
+  assert.deepEqual([leads, never, within], [359, 4, 13]);
+  assert.equal(page.get("real-missed-count").textContent, "350 of 363 leads missed the 5 min target, which is 96.4%: 346 answered late and 4 never answered.");
+  // An hour where a lead was never answered says so in words.
+  assert.equal(page.get("real-heat-rows").children[14].children[2].children[1].text, "Tuesday, 2 pm to 3 pm: median 28 min, 5 leads, 1 never answered, 0 of 6 within the 5 min target");
+
+  // The view follows the target, business hours, and the time zone.
+  page.get("targetMinutes").value = "60";
+  page.get("inputs").fire("input");
+  assert.equal(
+    page.get("real-heat-slowest").textContent,
+    "Block that missed the 1 hr target most, with at least 5 leads: Sunday, 8 pm to 12 am. 0 of 7 leads answered within the target, which is 0%.",
+  );
+  page.pick("real-hours", "business");
+  assert.match(page.get("real-heat-slowest").textContent, /Wednesday, 8 pm to 12 am\. 1 of 5 leads answered within the target, which is 20%\.$/);
+  page.pick("real-hours", "all");
+  const written = cells().map((cell) => cell.children[1].text).join("\n");
+  page.pick("real-zone", "-300");
+  assert.notEqual(cells().map((cell) => cell.children[1].text).join("\n"), written);
+  assert.match(page.get("real-heat-note").textContent, /Times were moved to UTC-05:00/);
+  page.pick("real-zone", "");
+
+  // With no target there is no share to show: the grid goes back to medians and says why.
+  page.get("targetMinutes").value = "";
+  page.pick("real-show", "share");
+  assert.equal(page.get("real-heat-title").textContent, "Median response time by day and hour");
+  assert.match(page.get("real-heat-key").textContent, /^Set a target response time from 1 minute to one year to see the share within target\. Medians are shown for now\. /);
+  assert.match(page.get("real-heat-slowest").textContent, /^Slowest block/);
+  assert.deepEqual(cells().map((cell) => cell.className + "|" + cell.children[0].text), medians);
+  page.downloads.length = 0;
+  page.get("real-heat-save").fire("click");
+  assert.deepEqual(parse(page.downloads[0].text).headers, ["Day", "Hour", "Leads", "Median (minutes)"]);
+  // A choice that is not on the list shows medians.
+  page.get("targetMinutes").value = "5";
+  page.pick("real-show", "<img src=x onerror=alert(1)>");
+  assert.equal(page.get("real-heat-title").textContent, "Median response time by day and hour");
+  assert.deepEqual(cells().map((cell) => cell.className + "|" + cell.children[0].text), medians);
+  assertOnlyPlainText(page);
+});
+
+test("the missed list can be sorted six ways, the page says which, and the download follows", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-group").value, "4");
+  const shown = () => page.get("real-missed-rows").children.map((row) => row.children.map((cell) => cell.text));
+  const sorted = () => page.get("real-missed-head").children[0].children.map((cell) => cell.attributes["aria-sort"] || "");
+  const save = () => {
+    page.downloads.length = 0;
+    page.get("real-missed-save").fire("click");
+    return parse(page.downloads[0].text);
+  };
+  assert.equal(page.get("real-missed-sort").value, "slowest");
+  assert.equal(page.get("real-missed-sort-field").hidden, false);
+  assert.deepEqual(sorted(), ["", "", "descending", ""]);
+  const slowest = shown();
+  const slowestFile = save();
+
+  page.pick("real-missed-sort", "fastest");
+  assert.deepEqual(shown().slice(0, 5), [
+    ["27", "Rep B", "6 min", "1 min"],
+    ["252", "Rep A", "6 min", "1 min"],
+    ["306", "Rep A", "6 min", "1 min"],
+    ["350", "Rep B", "6 min", "1 min"],
+    ["40", "Rep C", "7 min", "2 min"],
+  ]);
+  assert.equal(shown().length, 20);
+  assert.deepEqual(sorted(), ["", "", "ascending", ""]);
+  assert.match(page.get("real-missed-note").textContent, /^Fastest first, so the leads that only just missed are at the top\./);
+  assert.match(page.get("real-missed-note").textContent, /The first 20 are shown\. The download has all 350\./);
+  // The count line does not change with the order.
+  assert.equal(page.get("real-missed-count").textContent, "350 of 363 leads missed the 5 min target, which is 96.4%: 346 answered late and 4 never answered.");
+  assert.equal(page.get("real-missed-save-status").textContent, "");
+  let file = save();
+  assert.equal(file.rows.length, 350);
+  shown().forEach((row, index) => assert.equal(file.rows[index][0], row[0]));
+  const waits = file.rows.slice(0, 346).map((row) => Number(row[3]));
+  for (let i = 1; i < waits.length; i++) assert.ok(waits[i - 1] <= waits[i]);
+  // The four never answered leads are the last rows of the file, in file order.
+  assert.deepEqual(file.rows.slice(346).map((row) => [row[0], row[2]]), [["76", "Never answered"], ["161", "Never answered"], ["246", "Never answered"], ["302", "Never answered"]]);
+  // The same leads as slowest first, in another order.
+  assert.deepEqual(file.rows.map((row) => row.join(",")).sort(), slowestFile.rows.map((row) => row.join(",")).sort());
+
+  page.pick("real-missed-sort", "row");
+  assert.deepEqual(shown().slice(0, 3).map((row) => row[0]), ["2", "3", "4"]);
+  assert.deepEqual(sorted(), ["ascending", "", "", ""]);
+  assert.match(page.get("real-missed-note").textContent, /^In the order of the file, first row first\./);
+  file = save();
+  for (let i = 1; i < file.rows.length; i++) assert.ok(Number(file.rows[i - 1][0]) < Number(file.rows[i][0]));
+
+  page.pick("real-missed-sort", "row-desc");
+  assert.deepEqual(shown().slice(0, 3).map((row) => row[0]), ["367", "366", "365"]);
+  assert.deepEqual(sorted(), ["descending", "", "", ""]);
+
+  page.pick("real-missed-sort", "group");
+  assert.deepEqual(shown().slice(0, 2), [["169", "Rep A", "2.7 days", "2.7 days"], ["257", "Rep A", "2.7 days", "2.7 days"]]);
+  assert.deepEqual(sorted(), ["", "ascending", "", ""]);
+  assert.match(page.get("real-missed-note").textContent, /^By the group value, A to Z\. Leads with the same value are slowest first\./);
+  file = save();
+  const owners = file.rows.map((row) => row[1]);
+  assert.deepEqual(owners, owners.slice().sort());
+  assert.deepEqual([...new Set(owners)], ["Rep A", "Rep B", "Rep C", "Rep D", "Rep E"]);
+
+  page.pick("real-missed-sort", "group-desc");
+  assert.deepEqual(shown()[0], ["76", "Rep E", "Never answered", "Not known"]);
+  assert.deepEqual(sorted(), ["", "descending", "", ""]);
+
+  // The Markdown summary keeps the five slowest leads, whatever order the page shows.
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.match(text, /Leads that missed the target, slowest first/);
+  for (const row of slowest.slice(0, 5)) assert.ok(text.includes("| " + row.join(" | ") + " |"));
+  assert.ok(!text.includes("| " + slowest[5].join(" | ") + " |"));
+
+  // With no group by column the two group orders are switched off, and the list goes back to slowest first.
+  assert.equal(page.get("real-missed-sort-group").disabled, false);
+  page.pick("real-group", -1);
+  assert.equal(page.get("real-missed-sort-group").disabled, true);
+  assert.equal(page.get("real-missed-sort-group-desc").disabled, true);
+  assert.equal(page.get("real-missed-sort").value, "slowest");
+  assert.deepEqual(sorted(), ["", "descending", ""]);
+  assert.deepEqual(shown().slice(0, 4).map((row) => row[0]), ["76", "161", "246", "302"]);
+  // A choice that is not on the list is not used and never reaches the page.
+  for (const value of ["<img src=x onerror=alert(1)>", "__proto__", "constructor", "group"]) {
+    page.pick("real-missed-sort", value);
+    assert.equal(page.get("real-missed-sort").value, "slowest");
+    assert.match(page.get("real-missed-note").textContent, /^Slowest first\./);
+  }
+  // The order stays picked when the target changes.
+  page.pick("real-missed-sort", "fastest");
+  page.get("targetMinutes").value = "60";
+  page.get("inputs").fire("input");
+  assert.equal(page.get("real-missed-sort").value, "fastest");
+  assert.match(page.get("real-missed-count").textContent, /^168 of 363 leads missed the 1 hr target/);
+  // No group column now, so the response time is the third cell.
+  const nearest = save().rows[0];
+  assert.equal(nearest[1], "Answered late");
+  assert.ok(Number(nearest[2]) > 60 && Number(nearest[2]) < 70);
+  assertOnlyPlainText(page);
+});
+
+test("when nobody missed the target there is nothing to sort, and hostile group values stay plain text in every order", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.load("minutes\n2\n5\n");
+  assert.equal(page.get("real-missed-sort-field").hidden, true);
+  const names = hostile.concat(["=1+1", "+cmd", "@x", "zed", "Abe"]);
+  page.load("owner,minutes\n" + names.map((name, index) => '"' + (name + "MARK").replace(/"/g, '""') + '",' + (30 + index)).join("\n"));
+  page.pick("real-group", 0);
+  assert.equal(page.get("real-missed-sort-field").hidden, false);
+  for (const sort of ["slowest", "fastest", "row", "row-desc", "group", "group-desc"]) {
+    page.pick("real-missed-sort", sort);
+    const cells = page.get("real-missed-rows").children.map((row) => row.children[1]);
+    assert.equal(cells.length, names.length);
+    for (const cell of cells) {
+      assert.equal(cell.tagName, "td");
+      assert.equal(cell.children.length, 0);
+      assert.ok(cell.text.endsWith("MARK"));
+    }
+    assert.deepEqual(cells.map((cell) => cell.text).sort(), names.map((name) => name + "MARK").sort());
+    page.downloads.length = 0;
+    page.get("real-missed-save").fire("click");
+    for (const row of parse(page.downloads[0].text).rows) assert.doesNotMatch(row[1], /^[=+\-@\t\r]/);
+  }
+  assertOnlyPlainText(page, "MARK");
+});
+
+test("a 200,000 row file sorts the missed list and fills the share grid quickly", () => {
+  const page = openPage();
+  page.load(bigFile());
+  page.pick("real-mode", "stamps");
+  page.pick("real-group", 3);
+  const start = Date.now();
+  page.pick("real-show", "share");
+  page.pick("real-missed-sort", "group");
+  const pickMs = Date.now() - start;
+  assert.equal(page.get("real-missed-rows").children.length, 20);
+  assert.equal(page.get("real-heat-title").textContent, "Share answered within target by day and hour");
+  const again = Date.now();
+  page.get("real-missed-save").fire("click");
+  const saveMs = Date.now() - again;
+  const missed = Number(page.get("real-missed-count").textContent.split(" ")[0].replace(/,/g, ""));
+  assert.ok(missed > 20);
+  assert.equal(page.downloads[0].text.split("\r\n").length, missed + 1);
+  assert.ok(pickMs < 15000, `two changes took ${pickMs} ms`);
+  assert.ok(saveMs < 5000, `the download took ${saveMs} ms`);
 });
