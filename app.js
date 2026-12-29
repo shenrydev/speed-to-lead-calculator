@@ -749,8 +749,19 @@
       note.textContent = grid.message;
       return;
     }
+    // With a target, the cells also hold the leads that were never answered,
+    // so the count under the grid has to include them to match the cells.
+    var neverOnGrid = grid.target !== null ? grid.neverPlaced : 0;
+    var shareView = byId("real-show").value === "share" && grid.target !== null;
     note.textContent =
-      count.format(grid.used) + (grid.used === 1 ? " lead" : " leads") + " placed on the grid." +
+      (shareView
+        ? leadWord(grid.placed) + " placed on the grid" +
+          (neverOnGrid > 0 ? ", " + count.format(neverOnGrid) + " of them never answered." : ".")
+        : leadWord(grid.used) + " placed on the grid." +
+          (neverOnGrid > 0
+            ? " " + count.format(neverOnGrid) + " more " + (neverOnGrid === 1 ? "was" : "were") +
+              " never answered and " + (neverOnGrid === 1 ? "counts as a miss" : "count as misses") + " in the share within target."
+            : "")) +
       (grid.badDates > 0
         ? " " + count.format(grid.badDates) + (grid.badDates === 1 ? " lead was" : " leads were") +
           " left off because the arrival date could not be read."

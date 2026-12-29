@@ -1935,3 +1935,27 @@ test("the grid and its download show 26 of 29 in the band it is shaded with", ()
   for (let i = 0; i < 10000; i++) edge.push({ when: "2026-03-02 09:00", minutes: i < 8996 ? 1 : 60 });
   assert.equal(gridExport(arrivalGrid(edge, { targetMinutes: 5 }))[1 + 9][6], 89.9);
 });
+
+test("the count of leads placed on the grid includes the never answered ones when a target is set", () => {
+  const records = [
+    { when: "2026-03-02 09:05", minutes: 3 },
+    { when: "2026-03-02 09:20", minutes: 50 },
+    { when: "2026-03-02 09:50", minutes: null, never: true },
+    { when: "2026-03-03 14:00", minutes: null, never: true },
+    { when: "not a date", minutes: null, never: true },
+    { when: "2026-03-04 10:10", minutes: null },
+  ];
+  const grid = arrivalGrid(records, { targetMinutes: 5 });
+  assert.equal(grid.used, 2);
+  assert.equal(grid.neverPlaced, 2);
+  assert.equal(grid.placed, 4);
+  // The number matches the leads in the cells.
+  let inCells = 0;
+  for (const day of grid.cells) for (const cell of day) inCells += cell.count + cell.never;
+  assert.equal(inCells, grid.placed);
+  // With no target the cells hold answered leads only.
+  assert.equal(arrivalGrid(records).placed, 2);
+  // The page uses that number for the share view.
+  const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "app.js"), "utf8");
+  assert.match(page, /leadWord\(grid\.placed\) \+ " placed on the grid"/);
+});

@@ -879,6 +879,8 @@
       slowest: slowest,
       target: target,
       neverPlaced: neverPlaced,
+      // Every lead in the cells: the answered ones and, with a target, the never answered ones.
+      placed: used + (target !== null ? neverPlaced : 0),
       shareBands: SHARE_BANDS.map(function (band) {
         return band.label;
       }),
