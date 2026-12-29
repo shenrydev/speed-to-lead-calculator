@@ -729,6 +729,23 @@
   // The slowest block is the day and four hour block with the highest median
   // among blocks with at least `minLeads` leads. `offsetMinutes` is the time
   // zone setting, so a lead lands in the hour it arrived in that zone.
+  //
+  // With a `targetMinutes` from 1 minute to one year, each cell also says how
+  // many of its leads were answered within the target. A record marked
+  // `never` (never answered) with a readable date counts as a miss in its
+  // cell, the same way the list of leads that missed the target counts it.
+  // `share` is within / (count + never), `shareBand` is its place in
+  // SHARE_BANDS, and `worst` is the day and four hour block with the lowest
+  // share among blocks with at least `minLeads` leads. With no target a cell
+  // has none of those fields and the grid is the same as before.
+  var SHARE_BANDS = [
+    { atLeast: 0.9, label: "90% or more" },
+    { atLeast: 0.75, label: "75% to 90%" },
+    { atLeast: 0.5, label: "50% to 75%" },
+    { atLeast: 0.25, label: "25% to 50%" },
+    { atLeast: 0.1, label: "10% to 25%" },
+    { atLeast: 0, label: "Under 10%" },
+  ];
   var DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   var BLOCK_HOURS = 4;
   var MIN_BLOCK_LEADS = 5;
@@ -743,14 +760,28 @@
             }),
           );
     var offset = options ? options.offsetMinutes : null;
+    var target = options ? options.targetMinutes : NaN;
+    if (!isNumber(target) || target < MIN_MINUTES || target > MAX_MINUTES) target = null;
     var lists = [];
-    for (var i = 0; i < 7 * 24; i++) lists.push([]);
+    var nevers = [];
+    for (var i = 0; i < 7 * 24; i++) {
+      lists.push([]);
+      nevers.push(0);
+    }
     var used = 0;
     var badDates = 0;
     var skipped = 0;
+    var neverPlaced = 0;
     records.forEach(function (record) {
       if (!isNumber(record.minutes) || record.minutes < 0) {
         skipped += 1;
+        if (record.never === true) {
+          var asked = parseWhen(record.when, dayFirst, offset);
+          if (asked) {
+            nevers[asked.day * 24 + asked.hour] += 1;
+            neverPlaced += 1;
+          }
+        }
         return;
       }
       var when = parseWhen(record.when, dayFirst, offset);
@@ -787,15 +818,46 @@
             break;
           }
         }
-        row.push({ count: list.length, median: median, band: band });
+        var never = nevers[day * 24 + hour];
+        var within = null;
+        var share = null;
+        var shareBand = null;
+        if (target !== null) {
+          within = withinTarget(list, target);
+          if (list.length + never > 0) {
+            share = within / (list.length + never);
+            shareBand = shareBandOf(share);
+          }
+        }
+        var cell = { count: list.length, median: median, band: band };
+        if (target !== null) {
+          cell.never = never;
+          cell.within = within;
+          cell.share = share;
+          cell.shareBand = shareBand;
+        }
+        row.push(cell);
       }
       return row;
     });
     var slowest = null;
+    var worst = null;
     for (var day = 0; day < 7; day++) {
       for (var start = 0; start < 24; start += BLOCK_HOURS) {
         var block = [];
-        for (var h = start; h < start + BLOCK_HOURS; h++) block = block.concat(lists[day * 24 + h]);
+        var blockNever = 0;
+        for (var h = start; h < start + BLOCK_HOURS; h++) {
+          block = block.concat(lists[day * 24 + h]);
+          blockNever += nevers[day * 24 + h];
+        }
+        var blockLeads = block.length + blockNever;
+        if (target !== null && blockLeads >= minLeads) {
+          var blockWithin = withinTarget(block, target);
+          var blockShare = blockWithin / blockLeads;
+          // The lowest share wins. On a tie, the block with more leads.
+          if (!worst || blockShare < worst.share || (blockShare === worst.share && blockLeads > worst.leads))
+            worst = { day: day, dayName: DAYS[day], startHour: start, endHour: start + BLOCK_HOURS, share: blockShare, within: blockWithin, leads: blockLeads };
+        }
         if (block.length < minLeads) continue;
         var blockMedian = medianOf(block.sort(byNumber));
         if (!slowest || blockMedian > slowest.median)
@@ -815,7 +877,25 @@
       }),
       cells: cells,
       slowest: slowest,
+      target: target,
+      neverPlaced: neverPlaced,
+      shareBands: SHARE_BANDS.map(function (band) {
+        return band.label;
+      }),
+      worst: worst,
     };
+  }
+
+  // How many of these response times are at or under the target.
+  function withinTarget(list, target) {
+    var within = 0;
+    for (var i = 0; i < list.length; i++) if (list[i] <= target) within += 1;
+    return within;
+  }
+
+  function shareBandOf(share) {
+    for (var b = 0; b < SHARE_BANDS.length; b++) if (share >= SHARE_BANDS[b].atLeast) return b;
+    return SHARE_BANDS.length - 1;
   }
 
   // Counts leads by the day and hour they were created, and works out how
@@ -1050,6 +1130,15 @@
   // row carries its group value as text, cut the same way as in
   // groupBreakdown(). `limit` caps the rows returned, and `missed` is always
   // the full count.
+  //
+  // `sort` picks another order, and only a name on the MISSED_SORTS list is
+  // used. Anything else means slowest first. "fastest" is the answered leads
+  // from the shortest wait, with the never answered leads last. "row" and
+  // "row-desc" are the order of the file. "group" and "group-desc" order by
+  // the group value, compared without capital letters, and leads with the
+  // same value stay slowest first. Without `grouped` those two mean slowest
+  // first. `sort` in the result is the order that was used.
+  var MISSED_SORTS = ["slowest", "fastest", "row", "row-desc", "group", "group-desc"];
   var MAX_MISSED_SHOWN = 20;
   function missedTarget(records, options) {
     var target = options ? options.targetMinutes : NaN;
@@ -1057,6 +1146,8 @@
       return { ok: false, message: "Set a target response time from 1 minute to one year to list the leads that missed it." };
     var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_MISSED_SHOWN;
     var grouped = !!(options && options.grouped);
+    var sort = options && typeof options.sort === "string" && MISSED_SORTS.indexOf(options.sort) >= 0 ? options.sort : "slowest";
+    if (!grouped && (sort === "group" || sort === "group-desc")) sort = "slowest";
     var unanswered = [];
     var late = [];
     var counted = 0;
@@ -1080,13 +1171,35 @@
       return b.minutes - a.minutes || a.index - b.index;
     });
     var all = unanswered.concat(late);
+    function labelOf(item) {
+      var value = records[item.index].group;
+      var name = value === undefined || value === null ? "" : String(value).trim();
+      return name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
+    }
+    if (sort === "fastest") {
+      // Leads with the same wait stay in file order.
+      all.sort(function (a, b) {
+        return (a.never ? 1 : 0) - (b.never ? 1 : 0) || a.minutes - b.minutes || a.index - b.index;
+      });
+    } else if (sort === "row" || sort === "row-desc") {
+      var way = sort === "row" ? 1 : -1;
+      all.sort(function (a, b) {
+        return (a.index - b.index) * way;
+      });
+    } else if (sort === "group" || sort === "group-desc") {
+      var turn = sort === "group" ? 1 : -1;
+      // Keys are worked out once, and a tie keeps the slowest first order.
+      all.forEach(function (item, place) {
+        item.place = place;
+        item.key = labelOf(item).toLowerCase();
+      });
+      all.sort(function (a, b) {
+        return a.key < b.key ? -turn : a.key > b.key ? turn : a.place - b.place;
+      });
+    }
     var rows = all.slice(0, limit).map(function (item) {
       var row = { row: item.index + 2, never: item.never, minutes: item.minutes, late: item.late };
-      if (grouped) {
-        var value = records[item.index].group;
-        var name = value === undefined || value === null ? "" : String(value).trim();
-        row.group = name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
-      }
+      if (grouped) row.group = labelOf(item);
       return row;
     });
     return {
@@ -1098,6 +1211,7 @@
       late: late.length,
       share: all.length / counted,
       grouped: grouped,
+      sort: sort,
       rows: rows,
       rest: all.length - rows.length,
       skipped: skipped,
@@ -1278,13 +1392,19 @@
   }
 
   // The grid from arrivalGrid(), one row for each day and hour. Hours run
-  // from 0 to 23. An hour with no leads has a blank median.
+  // from 0 to 23. An hour with no leads has a blank median. "Leads" is the
+  // leads with a response time. A grid worked out with a target gets three
+  // more columns at the end, so a file from a grid with no target is the same
+  // as it always was.
   function gridExport(grid) {
-    var rows = [["Day", "Hour", "Leads", "Median (minutes)"]];
+    var shares = !!(grid && grid.ok && isNumber(grid.target));
+    var rows = [["Day", "Hour", "Leads", "Median (minutes)"].concat(shares ? ["Never answered", "Within target", "Within target (%)"] : [])];
     if (!grid || !grid.ok) return rows;
     grid.cells.forEach(function (cells, day) {
       cells.forEach(function (cell, hour) {
-        rows.push([grid.days[day], hour, cell.count, cell.median === null ? "" : rounded(cell.median, 2)]);
+        var row = [grid.days[day], hour, cell.count, cell.median === null ? "" : rounded(cell.median, 2)];
+        if (shares) row.push(cell.never, cell.within, cell.share === null ? "" : rounded(cell.share * 100, 1));
+        rows.push(row);
       });
     });
     return rows;

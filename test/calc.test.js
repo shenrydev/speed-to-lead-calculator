@@ -1662,3 +1662,218 @@ test("the rep and the lead source columns are found by their names", () => {
   assert.deepEqual(guessGroupColumns(null), { owner: -1, source: -1 });
   assert.deepEqual(guessGroupColumns([null, 5, "owner"]), { owner: 2, source: -1 });
 });
+
+// The share within target on the day by hour grid, and the order of the
+// list of leads that missed the target
+
+test("the grid says how each hour did against the target, and counts a never answered lead as a miss", () => {
+  const records = [
+    { when: "2026-03-02 09:05", minutes: 3 },
+    { when: "2026-03-02 09:20", minutes: 5 },
+    { when: "2026-03-02 09:40", minutes: 5.01 },
+    { when: "2026-03-02 09:50", minutes: null, never: true },
+    { when: "2026-03-03 14:00", minutes: null, never: true },
+    { when: "2026-03-04 10:00", minutes: 400 },
+    // Not marked as never answered, so it is not on the grid at all.
+    { when: "2026-03-04 10:10", minutes: null },
+    { when: "not a date", minutes: null, never: true },
+  ];
+  const grid = arrivalGrid(records, { targetMinutes: 5 });
+  assert.equal(grid.target, 5);
+  assert.equal(grid.used, 4);
+  assert.equal(grid.neverPlaced, 2);
+  // Exactly on the target is within it. Just over is not.
+  assert.deepEqual(grid.cells[0][9], { count: 3, median: 5, band: 0, never: 1, within: 2, share: 0.5, shareBand: 2 });
+  // An hour where nobody was answered has no median, and a share of zero.
+  assert.deepEqual(grid.cells[1][14], { count: 0, median: null, band: null, never: 1, within: 0, share: 0, shareBand: 5 });
+  assert.deepEqual(grid.cells[2][10], { count: 1, median: 400, band: 4, never: 0, within: 0, share: 0, shareBand: 5 });
+  // An hour with no leads has no share to show.
+  assert.deepEqual(grid.cells[6][23], { count: 0, median: null, band: null, never: 0, within: 0, share: null, shareBand: null });
+  assert.deepEqual(grid.shareBands, ["90% or more", "75% to 90%", "50% to 75%", "25% to 50%", "10% to 25%", "Under 10%"]);
+  // Every lead placed is counted once, within or not.
+  let leads = 0;
+  let within = 0;
+  for (const day of grid.cells) for (const cell of day) (leads += cell.count + cell.never), (within += cell.within);
+  assert.equal(leads, 6);
+  assert.equal(within, 2);
+  // The medians and the slowest block are the same with or without a target.
+  const plain = arrivalGrid(records);
+  assert.deepEqual(plain.slowest, grid.slowest);
+  for (let day = 0; day < 7; day++)
+    for (let hour = 0; hour < 24; hour++) {
+      assert.equal(plain.cells[day][hour].count, grid.cells[day][hour].count);
+      assert.equal(plain.cells[day][hour].median, grid.cells[day][hour].median);
+    }
+});
+
+test("each share band starts at its own limit", () => {
+  const cases = [
+    [10, 10, 0],
+    [9, 10, 0],
+    [89, 100, 1],
+    [3, 4, 1],
+    [1, 2, 2],
+    [1, 4, 3],
+    [1, 10, 4],
+    [9, 100, 5],
+    [0, 3, 5],
+  ];
+  for (const [within, leads, band] of cases) {
+    const records = [];
+    for (let i = 0; i < leads; i++) records.push({ when: "2026-03-02 09:00", minutes: i < within ? 1 : 60 });
+    assert.equal(arrivalGrid(records, { targetMinutes: 5 }).cells[0][9].shareBand, band, `${within} of ${leads}`);
+  }
+});
+
+test("the block that missed the target most needs enough leads, and a tie goes to the busier block", () => {
+  const records = [];
+  const add = (when, minutes, times, never) => {
+    for (let i = 0; i < times; i++) records.push({ when, minutes, never });
+  };
+  add("2026-03-02 09:10", 2, 4);
+  add("2026-03-02 10:10", 60, 4);
+  // Tuesday afternoon: nobody in time, six leads, one of them never answered.
+  add("2026-03-03 13:00", 90, 5);
+  add("2026-03-03 14:00", null, 1, true);
+  // Wednesday: nobody in time either, but only five leads.
+  add("2026-03-04 13:00", 90, 5);
+  // Thursday: nobody in time, but too few leads to name.
+  add("2026-03-05 13:00", 90, 4);
+  const grid = arrivalGrid(records, { targetMinutes: 5 });
+  assert.deepEqual(grid.worst, { day: 1, dayName: "Tuesday", startHour: 12, endHour: 16, share: 0, within: 0, leads: 6 });
+  assert.equal(arrivalGrid(records, { targetMinutes: 5, minLeads: 9 }).worst, null);
+  // With a target nobody missed, the first block that qualifies is named, at a full share.
+  assert.equal(arrivalGrid(records.slice(0, 8), { targetMinutes: 600 }).worst.share, 1);
+  // The time zone setting moves the block with the leads in it.
+  assert.equal(arrivalGrid(records, { targetMinutes: 5, offsetMinutes: -300 }).worst.startHour, 8);
+});
+
+test("a target that is missing or out of range leaves the grid as it was", () => {
+  const records = [
+    { when: "2026-03-02 09:05", minutes: 10 },
+    { when: "2026-03-02 09:20", minutes: null, never: true },
+  ];
+  for (const targetMinutes of [undefined, null, NaN, 0, 0.5, -5, Infinity, 525601, "5", "<script>", {}, [], true, { valueOf: () => 5 }]) {
+    const grid = arrivalGrid(records, { targetMinutes });
+    assert.equal(grid.ok, true);
+    assert.equal(grid.target, null);
+    assert.equal(grid.worst, null);
+    assert.deepEqual(grid.cells[0][9], { count: 1, median: 10, band: 1 });
+    assert.deepEqual(gridExport(grid)[0], ["Day", "Hour", "Leads", "Median (minutes)"]);
+  }
+  // No options at all is the oldest call, and still works.
+  assert.deepEqual(arrivalGrid(records).cells[0][9], { count: 1, median: 10, band: 1 });
+  // A file where nobody was answered still has no grid, target or not.
+  assert.equal(arrivalGrid([records[1]], { targetMinutes: 5 }).ok, false);
+});
+
+test("the grid download with a target adds three columns at the end and keeps the first four", () => {
+  const records = [
+    { when: "2026-03-02 09:15", minutes: 4 },
+    { when: "2026-03-02 09:45", minutes: 25 },
+    { when: "2026-03-02 09:50", minutes: 30 },
+    { when: "2026-03-03 11:00", minutes: null, never: true },
+    { when: "2026-03-08 23:59", minutes: 90.456 },
+  ];
+  const rows = gridExport(arrivalGrid(records, { targetMinutes: 5 }));
+  const old = gridExport(arrivalGrid(records));
+  assert.equal(rows.length, 1 + 7 * 24);
+  assert.deepEqual(rows[0], ["Day", "Hour", "Leads", "Median (minutes)", "Never answered", "Within target", "Within target (%)"]);
+  // Someone who reads the first four columns by place gets what they always got.
+  rows.forEach((row, index) => assert.deepEqual(row.slice(0, 4), old[index]));
+  assert.deepEqual(rows[1], ["Monday", 0, 0, "", 0, 0, ""]);
+  assert.deepEqual(rows[1 + 9], ["Monday", 9, 3, 25, 0, 1, 33.3]);
+  assert.deepEqual(rows[1 + 24 + 11], ["Tuesday", 11, 0, "", 1, 0, 0]);
+  assert.deepEqual(rows[rows.length - 1], ["Sunday", 23, 1, 90.46, 0, 0, 0]);
+  // Every cell is the page's own word or a number, so the file reads back the same.
+  const back = readCsv(writeCsv(rows));
+  assert.equal(back.rows.length, 168);
+  assert.equal(back.headers.length, 7);
+  for (const row of back.rows) for (const cell of row.slice(1)) assert.match(cell, /^(\d+(\.\d+)?)?$/);
+});
+
+const sortable = [
+  { minutes: 90, group: "beta" }, // row 2
+  { minutes: 3, group: "alpha" }, // row 3, met the target
+  { minutes: null, never: true, group: "Alpha" }, // row 4
+  { minutes: 20, group: "" }, // row 5
+  { minutes: 90, group: "alpha " }, // row 6
+  { minutes: 6, group: "Gamma" }, // row 7
+  { minutes: null, never: true, group: "beta" }, // row 8
+  { minutes: "soon", group: "alpha" }, // row 9, left out
+  { minutes: 20, group: "Beta" }, // row 10
+];
+const order = (sort, extra) => missedTarget(sortable, Object.assign({ targetMinutes: 5, grouped: true, sort }, extra)).rows.map((row) => row.row);
+
+test("the missed target list can be put in six orders, and ties are settled the same way every time", () => {
+  // Slowest first is the order the list always had.
+  assert.deepEqual(order("slowest"), [4, 8, 2, 6, 5, 10, 7]);
+  assert.deepEqual(order(undefined), order("slowest"));
+  // Fastest first puts the near misses on top and the never answered leads last, each tie in file order.
+  assert.deepEqual(order("fastest"), [7, 5, 10, 2, 6, 4, 8]);
+  assert.deepEqual(order("row"), [2, 4, 5, 6, 7, 8, 10]);
+  assert.deepEqual(order("row-desc"), [10, 8, 7, 6, 5, 4, 2]);
+  // By group: capitals and outer spaces do not split a value, "(blank)" sorts by its own name,
+  // and leads with the same value stay slowest first.
+  assert.deepEqual(order("group"), [5, 4, 6, 8, 2, 10, 7]);
+  assert.deepEqual(order("group-desc"), [7, 8, 2, 10, 4, 6, 5]);
+  const list = missedTarget(sortable, { targetMinutes: 5, grouped: true, sort: "group" });
+  assert.equal(list.sort, "group");
+  assert.deepEqual(list.rows.map((row) => row.group), ["(blank)", "Alpha", "alpha", "beta", "beta", "Beta", "Gamma"]);
+  // The counts do not depend on the order.
+  for (const sort of ["slowest", "fastest", "row", "row-desc", "group", "group-desc"]) {
+    const sorted = missedTarget(sortable, { targetMinutes: 5, grouped: true, sort });
+    assert.deepEqual([sorted.counted, sorted.missed, sorted.never, sorted.late, sorted.skipped, sorted.rest], [8, 7, 2, 5, 1, 0]);
+    assert.equal(sorted.sort, sort);
+  }
+});
+
+test("the cap on the missed target list is applied after the order is", () => {
+  assert.deepEqual(order("fastest", { limit: 2 }), [7, 5]);
+  assert.deepEqual(order("row-desc", { limit: 3 }), [10, 8, 7]);
+  const capped = missedTarget(sortable, { targetMinutes: 5, grouped: true, sort: "group", limit: 3 });
+  assert.equal(capped.missed, 7);
+  assert.equal(capped.rest, 4);
+  // 450 leads late: the 20 shown are the 20 quickest of them, and the full list has every one.
+  const records = [];
+  for (let i = 0; i < 500; i++) records.push({ minutes: i < 50 ? 2 : 1000 - i });
+  const shown = missedTarget(records, { targetMinutes: 5, sort: "fastest" });
+  assert.equal(shown.rows.length, 20);
+  assert.equal(shown.rest, 430);
+  assert.deepEqual(shown.rows.map((row) => row.minutes), Array.from({ length: 20 }, (unused, i) => 501 + i));
+  const all = missedTarget(records, { targetMinutes: 5, sort: "fastest", limit: 200000 });
+  assert.equal(all.rows.length, 450);
+  for (let i = 1; i < all.rows.length; i++) assert.ok(all.rows[i - 1].minutes <= all.rows[i].minutes);
+});
+
+test("an order that is not on the list means slowest first, and the records are left as they were", () => {
+  const before = JSON.stringify(sortable);
+  for (const sort of ["", "Slowest", "ROW", "row asc", "__proto__", "constructor", "toString", "<script>alert(1)</script>", 3, null, {}, ["row"], true, { toString: () => "row" }]) {
+    const list = missedTarget(sortable, { targetMinutes: 5, grouped: true, sort });
+    assert.equal(list.sort, "slowest");
+    assert.deepEqual(list.rows.map((row) => row.row), [4, 8, 2, 6, 5, 10, 7]);
+  }
+  // Ordering by a group needs a group column.
+  for (const sort of ["group", "group-desc"]) {
+    const list = missedTarget(sortable, { targetMinutes: 5, sort });
+    assert.equal(list.sort, "slowest");
+    assert.deepEqual(list.rows.map((row) => row.row), [4, 8, 2, 6, 5, 10, 7]);
+    assert.equal("group" in list.rows[0], false);
+  }
+  assert.equal(JSON.stringify(sortable), before);
+});
+
+test("odd group values sort as plain text and never break the order", () => {
+  const names = ["__proto__", "constructor", "<b>x</b>", "=1+1", undefined, null, 7, "x".repeat(200), "Zed", "abe", "hasOwnProperty"];
+  const records = names.map((group) => ({ minutes: 90, group }));
+  const list = missedTarget(records, { targetMinutes: 5, grouped: true, sort: "group" });
+  assert.equal(list.missed, names.length);
+  const labels = list.rows.map((row) => row.group);
+  for (const label of labels) assert.equal(typeof label, "string");
+  assert.deepEqual(labels, labels.slice().sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)));
+  assert.deepEqual(labels.slice().reverse(), missedTarget(records.slice().reverse(), { targetMinutes: 5, grouped: true, sort: "group-desc" }).rows.map((row) => row.group));
+  // The download follows the order of the list it is given.
+  const rows = missedExport(missedTarget(sortable, { targetMinutes: 5, grouped: true, sort: "row-desc" }), "owner");
+  assert.deepEqual(rows.slice(1).map((row) => row[0]), [10, 8, 7, 6, 5, 4, 2]);
+  assert.equal(readCsv(writeCsv(missedExport(list, "owner"))).rows.filter((row) => row[1] === "'=1+1").length, 1);
+});
