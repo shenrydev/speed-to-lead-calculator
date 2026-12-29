@@ -1763,8 +1763,9 @@ test("a target that is missing or out of range leaves the grid as it was", () =>
   }
   // No options at all is the oldest call, and still works.
   assert.deepEqual(arrivalGrid(records).cells[0][9], { count: 1, median: 10, band: 1 });
-  // A file where nobody was answered still has no grid, target or not.
-  assert.equal(arrivalGrid([records[1]], { targetMinutes: 5 }).ok, false);
+  // A file where nobody was answered has no grid without a target.
+  assert.equal(arrivalGrid([records[1]]).ok, false);
+  assert.equal(arrivalGrid([records[1]], { targetMinutes: 0 }).ok, false);
 });
 
 test("the grid download with a target adds three columns at the end and keeps the first four", () => {
@@ -1958,4 +1959,31 @@ test("the count of leads placed on the grid includes the never answered ones whe
   // The page uses that number for the share view.
   const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "app.js"), "utf8");
   assert.match(page, /leadWord\(grid\.placed\) \+ " placed on the grid"/);
+});
+
+test("a file where every lead was never answered still gets a grid when a target is set", () => {
+  const records = [
+    { when: "2026-03-02 09:05", minutes: null, never: true },
+    { when: "2026-03-02 09:40", minutes: null, never: true },
+    { when: "2026-03-03 14:00", minutes: null, never: true },
+    { when: "not a date", minutes: null, never: true },
+  ];
+  const grid = arrivalGrid(records, { targetMinutes: 5 });
+  assert.equal(grid.ok, true);
+  assert.equal(grid.used, 0);
+  assert.equal(grid.neverPlaced, 3);
+  assert.equal(grid.placed, 3);
+  assert.deepEqual(grid.cells[0][9], { count: 0, median: null, band: null, never: 2, within: 0, share: 0, shareBand: 5 });
+  assert.equal(grid.slowest, null);
+  // Too few leads for a named block here, and with enough the block is named at a share of zero.
+  assert.equal(grid.worst, null);
+  assert.deepEqual(arrivalGrid(records, { targetMinutes: 5, minLeads: 2 }).worst, {
+    day: 0, dayName: "Monday", startHour: 8, endHour: 12, share: 0, within: 0, leads: 2,
+  });
+  assert.deepEqual(gridExport(grid)[1 + 9], ["Monday", 9, 0, "", 2, 0, 0]);
+  // With no target, or with no date that can be read, there is still nothing to place.
+  assert.equal(arrivalGrid(records).ok, false);
+  assert.equal(arrivalGrid([records[3]], { targetMinutes: 5 }).ok, false);
+  // Leads with no response time that are not marked as never answered are not placed.
+  assert.equal(arrivalGrid([{ when: "2026-03-02 09:05", minutes: null }], { targetMinutes: 5 }).ok, false);
 });

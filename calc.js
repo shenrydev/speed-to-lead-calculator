@@ -792,7 +792,8 @@
       used += 1;
       lists[when.day * 24 + when.hour].push(Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES));
     });
-    if (used === 0) {
+    // With a target, leads that were never answered still fill cells, at a share of zero.
+    if (used === 0 && !(target !== null && neverPlaced > 0)) {
       return {
         ok: false,
         badDates: badDates,
