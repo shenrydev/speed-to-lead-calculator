@@ -781,6 +781,17 @@ details + details,
   margin-top: 1.5rem;
 }
 
+/* The coverage gap table has seven columns. It keeps its width and scrolls
+   sideways inside its box, and a rank stays on one line. */
+#real-gaps-table {
+  min-width: 40rem;
+}
+
+#real-gaps-table th:first-child {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
 /* The grid cell that shows the median with the number of leads under it. */
 .heat-pair span {
   display: block;
