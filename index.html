@@ -283,6 +283,7 @@
                     <option value="median">Median response time</option>
                     <option value="count">Number of leads</option>
                     <option value="share">Share answered within target</option>
+                    <option value="both">Median response time and number of leads</option>
                   </select>
                 </div>
                 <p class="help" id="real-when-help">
@@ -425,6 +426,48 @@
                 </div>
               </div>
               <p id="real-heat-note" class="help" aria-live="polite" hidden></p>
+              <div id="real-gaps" hidden>
+                <h3 id="real-gaps-title">Coverage gaps: when leads wait longest</h3>
+                <p id="real-gaps-top" class="heat-slowest" aria-live="polite"></p>
+                <div class="field">
+                  <label for="real-gap-min">Fewest leads a block needs to be ranked</label>
+                  <input id="real-gap-min" type="number" inputmode="numeric" min="1" max="200000" step="1" value="5" aria-describedby="real-gap-min-help" />
+                  <p class="help" id="real-gap-min-help">
+                    A block with fewer leads is not ranked, so one or two leads do not look
+                    like a pattern. It is still counted under the table and in the download.
+                  </p>
+                </div>
+                <div class="field">
+                  <label for="real-gap-block">Length of each block</label>
+                  <select id="real-gap-block">
+                    <option value="4">4 hours</option>
+                    <option value="2">2 hours</option>
+                    <option value="1">1 hour</option>
+                  </select>
+                </div>
+                <div id="real-gaps-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-gaps-title">
+                  <table id="real-gaps-table" class="groups" aria-labelledby="real-gaps-title" aria-describedby="real-gaps-rule">
+                    <thead>
+                      <tr>
+                        <th scope="col">Rank</th>
+                        <th scope="col">When leads arrived</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Never answered</th>
+                        <th scope="col">Share never answered</th>
+                        <th scope="col">Median wait</th>
+                        <th scope="col">Missed target</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-gaps-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-gaps-rule"></p>
+                <p class="help" id="real-gaps-note"></p>
+                <div class="downloads">
+                  <button type="button" id="real-gaps-save" class="button" disabled>Download coverage gaps as CSV</button>
+                  <span id="real-gaps-save-status" class="help" role="status"></span>
+                </div>
+              </div>
               <div id="real-trend" hidden>
                 <h3 id="real-trend-title">Response time week by week</h3>
                 <p id="real-trend-change" class="heat-slowest" aria-live="polite"></p>

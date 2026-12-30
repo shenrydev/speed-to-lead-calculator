@@ -797,6 +797,8 @@
       : "No day and four hour block has " + grid.minLeads + " or more leads, so no slowest block is named.";
 
     var showCount = byId("real-show").value === "count";
+    // Both figures in one cell: the median, with the number of leads under it.
+    var showBoth = byId("real-show").value === "both";
     // The share within target needs a target. Without one the grid shows medians and says why.
     var askedShare = byId("real-show").value === "share";
     var showShare = askedShare && grid.target !== null;
@@ -810,6 +812,8 @@
         : "No day and four hour block has " + grid.minLeads + " or more leads, so no block is named.";
     byId("real-heat-title").textContent = showCount
       ? "Leads by day and hour"
+      : showBoth
+        ? "Median response time and leads by day and hour"
       : showShare
         ? "Share answered within target by day and hour"
         : "Median response time by day and hour";
@@ -817,6 +821,7 @@
       ? "Each cell is the hour a lead arrived, and the share of its leads answered within the " + duration(grid.target) +
         " target. A lead that was never answered counts as a miss. An empty cell had no leads. Stronger shading means a lower share:"
       : (askedShare ? "Set a target response time from 1 minute to one year to see the share within target. Medians are shown for now. " : "") +
+        (showBoth ? "In each cell the top figure is the median response time and the figure under it is the number of leads. " : "") +
         HEAT_KEY;
     var head = byId("real-heat-head");
     head.textContent = "";
@@ -870,6 +875,12 @@
                 ? count.format(data.count)
                 : shortDuration(data.median),
         );
+        if (showBoth && data.count > 0) {
+          seen.className = "heat-pair";
+          seen.textContent = "";
+          seen.appendChild(make("span", "", shortDuration(data.median)));
+          seen.appendChild(make("span", "", count.format(data.count)));
+        }
         seen.setAttribute("aria-hidden", "true");
         cell.appendChild(seen);
         cell.appendChild(make("span", "sr-only", full));
@@ -878,6 +889,35 @@
       }
       body.appendChild(row);
     }
+    // The same grid for the Markdown summary: one row for each hour that had
+    // a lead, and in each cell the median with the number of leads in brackets.
+    var summaryRows = [];
+    for (var at = 0; at < 24; at++) {
+      var line = [hourName(at)];
+      var any = false;
+      for (var on = 0; on < 7; on++) {
+        var one = grid.cells[on][at];
+        var missing = one.never || 0;
+        if (one.count + missing > 0) any = true;
+        line.push(
+          one.count + missing === 0
+            ? ""
+            : (one.count > 0 ? shortDuration(one.median) + " " : "") + "(" + count.format(one.count) +
+              (missing > 0 ? ", " + count.format(missing) + " never" : "") + ")",
+        );
+      }
+      if (any) summaryRows.push(line);
+    }
+    realView.grid = {
+      headers: ["Hour"].concat(
+        grid.days.map(function (day) {
+          return day.slice(0, 3);
+        }),
+      ),
+      rows: summaryRows,
+      slowest: slowestLine,
+      never: neverOnGrid > 0,
+    };
 
     var legend = byId("real-heat-legend");
     legend.textContent = "";
@@ -892,6 +932,120 @@
     lastGrid = grid;
     byId("real-heat-save").disabled = false;
     byId("real-heat").hidden = false;
+  }
+
+  // The coverage gap finder: the blocks of the week where leads waited
+  // longest or were never answered, ranked by a rule the page states. Every
+  // row shows its lead count. Blocks under the minimum the user set are not
+  // ranked. The table is built from numbers and day names the page worked
+  // out, never from the file's text.
+  var lastGaps = null;
+  function blockName(block) {
+    return block.dayName + ", " + hourName(block.startHour) + " to " + hourName(block.endHour);
+  }
+  function renderGaps(values, column, dayFirst, never, business) {
+    var box = byId("real-gaps");
+    var body = byId("real-gaps-rows");
+    var top = byId("real-gaps-top");
+    var rule = byId("real-gaps-rule");
+    var note = byId("real-gaps-note");
+    lastGaps = null;
+    box.hidden = true;
+    body.textContent = "";
+    byId("real-gaps-save").disabled = true;
+    byId("real-gaps-save-status").textContent = "";
+    if (!realFile || !(column >= 0)) return;
+    box.hidden = false;
+    byId("real-gaps-wrap").hidden = true;
+    rule.textContent = "";
+    note.textContent = "";
+    // Both settings are checked here. The block length is one of a fixed list.
+    var typed = String(byId("real-gap-min").value).trim();
+    var minLeads = /^\d{1,6}$/.test(typed) ? Number(typed) : NaN;
+    var hours = Number(byId("real-gap-block").value);
+    byId("real-gap-min").setAttribute("aria-invalid", isFinite(minLeads) && minLeads >= 1 ? "false" : "true");
+    var options = { offsetMinutes: realZone, targetMinutes: numberFrom("targetMinutes"), minLeads: minLeads, blockHours: hours, limit: 168 };
+    if (typeof dayFirst === "boolean") options.dayFirst = dayFirst;
+    var gaps = window.SpeedToLead.coverageGaps(
+      realFile.rows.map(function (row, index) {
+        return { when: cellText(row, column), minutes: values[index], never: !!(never && never[index]) };
+      }),
+      options,
+    );
+    if (!gaps.ok) {
+      top.textContent = gaps.message;
+      return;
+    }
+    var hasTarget = gaps.target !== null;
+    var length = gaps.blockHours === 1 ? "1 hour" : gaps.blockHours + " hours";
+    function cellsOf(block) {
+      return [
+        block.rank === null ? "Not ranked" : count.format(block.rank),
+        blockName(block),
+        count.format(block.leads),
+        count.format(block.never),
+        percent(block.neverShare * 100),
+        block.median === null ? "None answered" : duration(block.median),
+        hasTarget ? count.format(block.missed) + " of " + count.format(block.leads) + ", " + percent(block.missedShare * 100) : "No target",
+      ];
+    }
+    var shown = gaps.ranked.slice(0, window.SpeedToLead.MAX_GAPS_SHOWN).map(cellsOf);
+    shown.forEach(function (cells) {
+      addRow(body, cells);
+    });
+    byId("real-gaps-wrap").hidden = shown.length === 0;
+    var first = gaps.ranked[0];
+    top.textContent = first
+      ? "Biggest gap among blocks with at least " + leadWord(gaps.minLeads) + ": " + blockName(first) + ". " +
+        leadWord(first.leads) + " arrived, " + count.format(first.never) + (first.never === 1 ? " was" : " were") + " never answered, " +
+        (first.median === null ? "and none was answered" : "the median wait was " + duration(first.median)) +
+        (hasTarget ? ", and " + count.format(first.missed) + " missed the " + duration(gaps.target) + " target." : ".")
+      : "No block of " + length + " has " + leadWord(gaps.minLeads) + " or more, so nothing is ranked. Lower the fewest leads a block needs, or pick longer blocks.";
+    // Three parts, kept apart so the Markdown summary can carry each whole.
+    var ruleBlocks =
+      "Ranking rule: a block is a day of the week and " + length + ", and a lead counts in the block it arrived in. Only blocks with at least " +
+      leadWord(gaps.minLeads) + " are ranked.";
+    var ruleOrder =
+      (hasTarget
+        ? "The block with the highest share of leads that missed the " + duration(gaps.target) +
+          " target comes first, counting leads answered late and leads never answered. A tie goes to the higher share never answered, then the "
+        : "There is no target in the form, so the block with the highest share of leads never answered comes first. A tie goes to the ") +
+      "longer median wait, then the block with more leads, then the earlier day and hour.";
+    var ruleTarget = "The target is the one you set in the form. This tool has no view of its own on what a good response time is.";
+    rule.textContent = ruleBlocks + " " + ruleOrder + " " + ruleTarget;
+    var thinBlocks = gaps.thin.length;
+    note.textContent =
+      leadWord(gaps.placed) + " placed in " + count.format(gaps.total + thinBlocks) + (gaps.total + thinBlocks === 1 ? " block" : " blocks") + ", " +
+      count.format(gaps.neverPlaced) + " of them never answered. " +
+      count.format(gaps.total) + (gaps.total === 1 ? " block is" : " blocks are") + " ranked" +
+      (gaps.total > shown.length ? ", and the first " + count.format(shown.length) + " are shown. The download has every block." : ".") +
+      (thinBlocks > 0
+        ? " " + count.format(thinBlocks) + (thinBlocks === 1 ? " block has" : " blocks have") + " fewer than " + leadWord(gaps.minLeads) +
+          " and " + (thinBlocks === 1 ? "is" : "are") + " not ranked: " + leadWord(gaps.thinLeads) + " in all, " +
+          count.format(gaps.thinNever) + " never answered. The download lists each one with its count."
+        : "") +
+      " Median wait is the median response time of the leads that were answered." +
+      (business ? " Waits are in business hours time, so a lead that arrives at night starts its clock when the hours next open. Count every hour to see the wait by the clock." : "") +
+      (gaps.badDates > 0 ? " " + leadWord(gaps.badDates, true) + " left off because the arrival date could not be read." : "") +
+      (gaps.skipped > 0
+        ? " " + leadWord(gaps.skipped, true) + " left out because " + (gaps.skipped === 1 ? "its" : "their") + " response time could not be worked out."
+        : "") +
+      (gaps.dayFirst ? " Dates were read as day first." : "") +
+      zoneNote();
+    realView.gaps = {
+      top: top.textContent,
+      rules: [ruleBlocks, ruleOrder, ruleTarget],
+      rows: shown.slice(0, 5),
+      total: gaps.total,
+      thin:
+        thinBlocks > 0
+          ? count.format(thinBlocks) + (thinBlocks === 1 ? " block" : " blocks") + " with fewer than " + leadWord(gaps.minLeads) + " not ranked: " +
+            leadWord(gaps.thinLeads) + " in all, " + count.format(gaps.thinNever) + " never answered."
+          : "",
+      business: !!business,
+    };
+    lastGaps = gaps;
+    byId("real-gaps-save").disabled = false;
   }
 
   // The hour pickers for business hours. Fixed lists, built once.
@@ -1393,6 +1547,7 @@
     realZone = window.SpeedToLead.readOffset(String(byId("real-zone").value));
     if (!realFile) {
       renderHeat([], -1);
+      renderGaps([], -1);
       renderGroups(null);
       renderBuckets(null);
       renderClock(null);
@@ -1415,6 +1570,7 @@
     renderStaffHours();
     if (read.message) {
       renderHeat([], -1);
+      renderGaps([], -1);
       renderGroups(null);
       renderBuckets(null);
       renderClock(null);
@@ -1425,6 +1581,7 @@
     }
     var values = read.minutes;
     renderHeat(values, read.whenColumn, stamps ? read.dayFirst : undefined, read.never);
+    renderGaps(values, read.whenColumn, stamps ? read.dayFirst : undefined, read.never, !!(stamps && read.business));
     renderGroups(read, stamps);
     renderBuckets(values, stamps ? read.neverAnswered : null);
     renderMissed(read, stamps);
@@ -1691,6 +1848,10 @@
     if (!lastGrid) return;
     saveCsv(window.SpeedToLead.gridExport(lastGrid), "response-time-by-day-and-hour.csv", "real-heat-save-status");
   });
+  byId("real-gaps-save").addEventListener("click", function () {
+    if (!lastGaps) return;
+    saveCsv(window.SpeedToLead.gapExport(lastGaps), "coverage-gaps.csv", "real-gaps-save-status");
+  });
   byId("real-trend-save").addEventListener("click", function () {
     if (!lastTrend || !realFile) return;
     // The page shows the latest 26 weeks. The file has them all.
@@ -1830,6 +1991,31 @@
           more: view.total > groups.length ? "Showing " + groups.length + " of " + count.format(view.total) + " values." : "",
         });
       });
+      if (realView.grid && realView.grid.rows.length) {
+        tables.push({
+          caption: "Response time by day and hour of arrival" + (stats.business ? ", in business hours time" : ""),
+          headers: realView.grid.headers,
+          rows: realView.grid.rows,
+          more:
+            "Each cell is the median response time for leads that arrived in that hour, then the number of those leads in brackets" +
+            (realView.grid.never ? ", with any never answered" : "") +
+            ". m is minutes, h is hours, d is days. An hour with no leads has no row.",
+        });
+        fileNotes.push(realView.grid.slowest);
+      }
+      if (realView.gaps) {
+        if (realView.gaps.rows.length)
+          tables.push({
+            caption: "Coverage gaps, biggest first" + (realView.gaps.business ? ", waits in business hours time" : ""),
+            headers: ["Rank", "When leads arrived", "Leads", "Never answered", "Share never answered", "Median wait", "Missed target"],
+            rows: realView.gaps.rows,
+            more:
+              realView.gaps.total > realView.gaps.rows.length
+                ? "Showing " + realView.gaps.rows.length + " of " + count.format(realView.gaps.total) + " ranked blocks."
+                : "",
+          });
+        fileNotes = fileNotes.concat([realView.gaps.top], realView.gaps.rules, [realView.gaps.thin]);
+      }
       if (realView.trend) {
         tables.push({
           caption: "Week by week" + (realView.trend.business ? ", medians in business hours time" : ""),

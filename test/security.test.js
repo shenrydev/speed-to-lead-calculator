@@ -814,7 +814,7 @@ test("every download goes through the safe CSV writer and one save function", ()
   assert.equal([...app.matchAll(/\.download = /g)].length, 1);
   assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
   assert.match(app, /revokeObjectURL\(url\)/);
-  // The seven calls, each with a fixed file name.
+  // The eight calls, each with a fixed file name.
   const saves = [...app.matchAll(/saveCsv\((?!rows, fileName)[^\n]*?, "([^"]+)", "[a-z-]+"\);/g)].map((m) => m[1]);
   assert.deepEqual(saves, [
     "response-time-buckets.csv",
@@ -823,9 +823,10 @@ test("every download goes through the safe CSV writer and one save function", ()
     "staffing-by-hour.csv",
     "leads-that-missed-target.csv",
     "response-time-by-day-and-hour.csv",
+    "coverage-gaps.csv",
     "response-time-by-week.csv",
   ]);
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 8);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 9);
   assert.doesNotMatch(app, /data:text|encodeURIComponent/);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|showSaveFilePicker/, `${name} opens a window or talks to one`);
 });
@@ -1514,7 +1515,7 @@ test("a file with no rep or source column picks nothing, and hostile values in t
 
 test("the two new choices are fixed lists with labels, and nothing on the page is sorted by a click on file text", () => {
   const show = html.match(/<select id="real-show">([\s\S]*?)<\/select>/)[1];
-  assert.deepEqual([...show.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["median", "count", "share"]);
+  assert.deepEqual([...show.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["median", "count", "share", "both"]);
   const sort = html.match(/<select id="real-missed-sort"[^>]*>([\s\S]*?)<\/select>/)[1];
   assert.deepEqual([...sort.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["slowest", "fastest", "row", "row-desc", "group", "group-desc"]);
   assert.ok(html.includes('<label for="real-missed-sort">Sort the list by</label>'));
@@ -1862,4 +1863,361 @@ test("a payback that rounds to one month is written as 1 month", () => {
   page.type("oneTimeCost", String(Math.round(gap * 1.04)));
   page.get("copy-markdown").fire("click");
   assert.match(page.get("copy-markdown-box-text").value, /\*\*Payback:\*\* 1 month\n/);
+});
+
+// The day by hour grid with both figures in a cell and in the Markdown
+// summary, and the coverage gap finder
+
+test("the grid can show the median and the lead count together in every cell, as text", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  const cellsOf = () => page.get("real-heat-rows").children.flatMap((row) => row.children.slice(1));
+  const medians = cellsOf().map((cell) => cell.children[0].textContent);
+  page.pick("real-show", "count");
+  const counts = cellsOf().map((cell) => cell.children[0].textContent);
+  page.pick("real-show", "both");
+  assert.equal(page.get("real-heat-title").textContent, "Median response time and leads by day and hour");
+  assert.match(page.get("real-heat-key").textContent, /^In each cell the top figure is the median response time and the figure under it is the number of leads\./);
+  const cells = cellsOf();
+  assert.equal(cells.length, 168);
+  let filled = 0;
+  cells.forEach((cell, index) => {
+    assert.match(cell.className, /^heat-(none|[0-5])$/);
+    assert.equal(cell.children.length, 2);
+    const seen = cell.children[0];
+    assert.equal(seen.attributes["aria-hidden"], "true");
+    assert.equal(cell.children[1].className, "sr-only");
+    if (medians[index] === "") {
+      assert.equal(seen.textContent, "");
+      return;
+    }
+    filled += 1;
+    // Two pieces of text, the median and then the leads, the same figures the other two views show.
+    assert.equal(seen.className, "heat-pair");
+    assert.deepEqual(seen.children.map((part) => part.textContent), [medians[index], counts[index]]);
+    // A screen reader hears both, with the day and the hour.
+    assert.match(cell.children[1].textContent, /^[A-Z][a-z]+day, \d+ [ap]m to \d+ [ap]m: median .+, [\d,]+ leads?/);
+    assert.equal(cell.title, cell.children[1].textContent);
+  });
+  assert.ok(filled > 50);
+  // The download does not change with the view.
+  page.get("real-heat-save").fire("click");
+  const file = parse(page.downloads[0].text);
+  assert.equal(file.rows.length, 168);
+  file.rows.forEach((row, index) => {
+    const cell = page.get("real-heat-rows").children[index % 24].children[Math.floor(index / 24) + 1];
+    assert.equal(row[2], cell.children[0].children.length ? cell.children[0].children[1].textContent : "0");
+  });
+  assert.match(read("style.css"), /\.heat-pair span\s*\{[^}]*display: block/);
+  assertOnlyPlainText(page);
+});
+
+test("the Markdown summary carries the day by hour grid with the median and the lead count in each cell", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  const lines = text.split("\n");
+  const head = lines.indexOf("| Hour | Mon | Tue | Wed | Thu | Fri | Sat | Sun |");
+  assert.ok(head > 0);
+  assert.equal(lines[head - 2], "**Response time by day and hour of arrival**");
+  const table = [];
+  for (let i = head + 2; lines[i].startsWith("| "); i++) table.push(lines[i].split("|").slice(1, -1).map((cell) => cell.trim()));
+  // One row for each hour that had a lead, and each cell is the page's own cell.
+  const rows = page.get("real-heat-rows").children;
+  const withLeads = rows.filter((row) => row.children.slice(1).some((cell) => cell.className !== "heat-none"));
+  assert.equal(table.length, withLeads.length);
+  let leads = 0;
+  table.forEach((cells, index) => {
+    const row = withLeads[index];
+    assert.equal(cells.length, 8);
+    assert.equal(cells[0], row.children[0].textContent);
+    cells.slice(1).forEach((cell, day) => {
+      const onPage = row.children[day + 1];
+      if (onPage.className === "heat-none") return assert.equal(cell, "");
+      const parts = cell.match(/^(?:(\S+) )?\((\d+)(?:, (\d+) never)?\)$/);
+      assert.ok(parts, cell);
+      if (parts[1]) assert.equal(parts[1], onPage.children[0].textContent);
+      leads += Number(parts[2]) + Number(parts[3] || 0);
+    });
+  });
+  // Every lead on the grid is in the table once.
+  assert.match(page.get("real-heat-note").textContent, new RegExp("^" + (leads - 4) + " leads placed on the grid\\. 4 more were never answered"));
+  assert.ok(text.includes("\n" + page.get("real-heat-slowest").textContent + "\n"));
+  assert.match(text, /Each cell is the median response time for leads that arrived in that hour, then the number of those leads in brackets, with any never answered\. m is minutes, h is hours, d is days\. An hour with no leads has no row\.\n/);
+  // With business hours on the caption says which time the medians are in.
+  page.pick("real-hours", "business");
+  page.get("real-markdown").fire("click");
+  assert.ok(page.get("real-markdown-box-text").value.includes("**Response time by day and hour of arrival, in business hours time**"));
+  // With no arrival column there is no grid and no table for it.
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  page.get("real-markdown").fire("click");
+  assert.ok(!page.get("real-markdown-box-text").value.includes("| Hour | Mon |"));
+  assert.ok(!page.get("real-markdown-box-text").value.includes("Coverage gaps"));
+});
+
+test("the coverage gap finder ranks blocks by a stated rule and shows the lead count on every row", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  // Nothing to rank and nothing to save before a file is loaded.
+  page.get("real-gaps-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-gaps").hidden, false);
+  const rowsOf = () => page.get("real-gaps-rows").children.map((row) => row.children.map((cell) => cell.textContent));
+  const titles = [...html.match(/<table id="real-gaps-table"[\s\S]*?<\/thead>/)[0].matchAll(/<th scope="col">([^<]+)<\/th>/g)].map((m) => m[1]);
+  assert.deepEqual(titles, ["Rank", "When leads arrived", "Leads", "Never answered", "Share never answered", "Median wait", "Missed target"]);
+  let rows = rowsOf();
+  assert.equal(rows.length, 10);
+  rows.forEach((cells, index) => {
+    assert.equal(cells.length, 7);
+    assert.equal(cells[0], String(index + 1));
+    assert.match(cells[1], /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d+ [ap]m to \d+ [ap]m$/);
+    // The count is always there, and no ranked block is under the minimum of 5.
+    assert.match(cells[2], /^\d+$/);
+    assert.ok(Number(cells[2]) >= 5);
+    assert.match(cells[3], /^\d+$/);
+    assert.match(cells[4], /^\d+(\.\d)?%$/);
+    assert.match(cells[6], new RegExp("^\\d+ of " + cells[2] + ", \\d+(\\.\\d)?%$"));
+  });
+  // The rule is on the page in words, with the minimum and the target it used.
+  const rule = () => page.get("real-gaps-rule").textContent;
+  assert.match(rule(), /^Ranking rule: a block is a day of the week and 4 hours, and a lead counts in the block it arrived in\. Only blocks with at least 5 leads are ranked\. /);
+  assert.match(rule(), /The block with the highest share of leads that missed the 5 min target comes first, counting leads answered late and leads never answered\. A tie goes to the higher share never answered, then the longer median wait, then the block with more leads, then the earlier day and hour\./);
+  assert.match(rule(), /The target is the one you set in the form\. This tool has no view of its own on what a good response time is\.$/);
+  assert.match(html, /<table id="real-gaps-table"[^>]*aria-describedby="real-gaps-rule"/);
+  const note = () => page.get("real-gaps-note").textContent;
+  assert.match(note(), /^363 leads placed in 40 blocks, 4 of them never answered\. 20 blocks are ranked, and the first 10 are shown\. The download has every block\. 20 blocks have fewer than 5 leads and are not ranked: 54 leads in all, 0 never answered\./);
+  // The sentence above the table names the first row.
+  assert.ok(page.get("real-gaps-top").textContent.startsWith("Biggest gap among blocks with at least 5 leads: " + rows[0][1] + ". " + rows[0][2] + " leads arrived, "));
+
+  // The download has every block with a lead: the ranked ones in order, then the thin ones with no rank.
+  page.get("real-gaps-save").fire("click");
+  assert.equal(page.downloads[0].name, "coverage-gaps.csv");
+  assert.equal(page.get("real-gaps-save-status").textContent, "Saved coverage-gaps.csv with 40 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Rank", "Day", "Start hour", "End hour", "Leads", "Answered", "Never answered", "Never answered (%)", "Median wait (minutes)", "Missed target", "Missed target (%)"]);
+  assert.deepEqual(file.rows.map((row) => row[0]), Array.from({ length: 20 }, (unused, index) => String(index + 1)).concat(Array(20).fill("")));
+  rows.forEach((cells, index) => {
+    assert.ok(cells[1].startsWith(file.rows[index][1] + ", "));
+    assert.equal(cells[2], file.rows[index][4]);
+    assert.equal(cells[3], file.rows[index][6]);
+  });
+  const sum = (column, from, to) => file.rows.slice(from, to).reduce((total, row) => total + Number(row[column]), 0);
+  assert.equal(sum(4, 0), 363);
+  assert.equal(sum(6, 0), 4);
+  assert.equal(sum(4, 20), 54);
+  for (const row of file.rows) {
+    assert.equal(Number(row[5]) + Number(row[6]), Number(row[4]));
+    if (row[0] === "") assert.ok(Number(row[4]) < 5);
+    else assert.ok(Number(row[4]) >= 5);
+  }
+  // The ranked rows are in the order the rule gives: share missed, then share never answered, then median.
+  for (let i = 1; i < 20; i++) {
+    const a = file.rows[i - 1];
+    const b = file.rows[i];
+    const missedA = Number(a[9]) / Number(a[4]);
+    const missedB = Number(b[9]) / Number(b[4]);
+    assert.ok(missedA >= missedB, `row ${i}`);
+    if (missedA === missedB) assert.ok(Number(a[6]) / Number(a[4]) >= Number(b[6]) / Number(b[4]), `row ${i}`);
+  }
+
+  // A higher minimum ranks fewer blocks, and the leads it sets aside are still counted.
+  page.pick("real-gap-min", "20");
+  rows = rowsOf();
+  assert.equal(rows.length, 7);
+  for (const cells of rows) assert.ok(Number(cells[2]) >= 20);
+  assert.match(rule(), /Only blocks with at least 20 leads are ranked\./);
+  assert.match(note(), /7 blocks are ranked\. 33 blocks have fewer than 20 leads and are not ranked: 197 leads in all, 2 never answered\./);
+  assert.equal(page.get("real-gaps-save-status").textContent, "");
+  page.get("real-gaps-save").fire("click");
+  assert.equal(parse(page.downloads[1].text).rows.length, 40);
+  // So high that nothing is ranked: the page says so and the counts are still in the note and the file.
+  page.pick("real-gap-min", "500");
+  assert.equal(rowsOf().length, 0);
+  assert.equal(page.get("real-gaps-wrap").hidden, true);
+  assert.match(page.get("real-gaps-top").textContent, /^No block of 4 hours has 500 leads or more, so nothing is ranked\./);
+  assert.match(note(), /0 blocks are ranked\. 40 blocks have fewer than 500 leads and are not ranked: 363 leads in all, 4 never answered\./);
+  assert.equal(page.get("real-gaps-save").disabled, false);
+
+  // Shorter blocks.
+  page.pick("real-gap-min", "5");
+  page.pick("real-gap-block", "1");
+  assert.match(rule(), /a block is a day of the week and 1 hour, /);
+  assert.match(rowsOf()[0][1], /^[A-Z][a-z]+day, (\d+) ([ap]m) to \d+ [ap]m$/);
+  assert.match(note(), /^363 leads placed in 108 blocks/);
+  page.pick("real-gap-block", "2");
+  assert.match(rule(), /a block is a day of the week and 2 hours, /);
+  page.pick("real-gap-block", "4");
+
+  // With no target in the form the rule changes and says so. Nothing is assumed in its place.
+  // Like the rest of the file tools, the finder is worked out again at the next change in the CSV section.
+  page.type("targetMinutes", "");
+  page.pick("real-gap-block", "4");
+  assert.match(rule(), /There is no target in the form, so the block with the highest share of leads never answered comes first\. A tie goes to the longer median wait, then the block with more leads, then the earlier day and hour\./);
+  for (const cells of rowsOf()) assert.equal(cells[6], "No target");
+  assert.ok(Number(rowsOf()[0][3]) > 0);
+  page.type("targetMinutes", "60");
+  assert.match(rule(), /missed the 1 hr target/);
+
+  // The time zone setting moves the blocks, and business hours time is named.
+  const before = rowsOf();
+  page.pick("real-zone", "-300");
+  assert.notDeepEqual(rowsOf(), before);
+  assert.match(note(), /Times were moved to UTC-05:00/);
+  page.pick("real-zone", "");
+  page.pick("real-hours", "business");
+  assert.match(note(), /Waits are in business hours time, so a lead that arrives at night starts its clock when the hours next open\./);
+  page.pick("real-hours", "all");
+  assert.doesNotMatch(note(), /business hours time/);
+
+  // With no arrival column the finder is gone, and so is its download.
+  page.pick("real-mode", "column");
+  page.pick("real-when", -1);
+  assert.equal(page.get("real-gaps").hidden, true);
+  assert.equal(page.get("real-gaps-save").disabled, true);
+  const saved = page.downloads.length;
+  page.get("real-gaps-save").fire("click");
+  assert.equal(page.downloads.length, saved);
+  assertOnlyPlainText(page);
+});
+
+test("the two gap finder settings only accept a whole number and the lengths on the list", () => {
+  const options = html.match(/<select id="real-gap-block">([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual([...options.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]), ["4", "2", "1"]);
+  assert.ok(html.includes('<label for="real-gap-min">Fewest leads a block needs to be ranked</label>'));
+  assert.ok(html.includes('<label for="real-gap-block">Length of each block</label>'));
+  assert.match(html, /<input id="real-gap-min" type="number"[^>]*min="1"[^>]*value="5"[^>]*aria-describedby="real-gap-min-help"/);
+  assert.match(html, /<button type="button" id="real-gaps-save" class="button" disabled>Download coverage gaps as CSV<\/button>/);
+  assert.match(html, /<span id="real-gaps-save-status" class="help" role="status">/);
+  // The script adds no choice to the list and writes neither setting to the page.
+  assert.doesNotMatch(read("app.js"), /byId\("real-gap-(block|min)"\)\.(appendChild|textContent)/);
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  const good = page.get("real-gaps-rows").children.length;
+  assert.equal(good, 10);
+  for (const bad of ["0", "", "-3", "2.5", "1e2", "five", "<img src=x onerror=alert(1)>", "9".repeat(40), "__proto__", " "]) {
+    page.pick("real-gap-min", bad);
+    assert.equal(page.get("real-gaps-rows").children.length, 0, bad);
+    assert.equal(page.get("real-gaps-wrap").hidden, true);
+    assert.equal(page.get("real-gaps-top").textContent, "The fewest leads a block needs must be a whole number from 1 to 200000.");
+    assert.equal(page.get("real-gaps-rule").textContent, "");
+    assert.equal(page.get("real-gaps-note").textContent, "");
+    assert.equal(page.get("real-gap-min").attributes["aria-invalid"], "true");
+    assert.equal(page.get("real-gaps-save").disabled, true);
+    // The rest of the page is not held up by it.
+    assert.equal(page.get("real-heat").hidden, false);
+    assert.match(page.get("real-result").textContent, /Median 47 min/);
+  }
+  page.pick("real-gap-min", " 5 ");
+  assert.equal(page.get("real-gaps-rows").children.length, good);
+  assert.equal(page.get("real-gap-min").attributes["aria-invalid"], "false");
+  // A length that is not on the list means 4 hours.
+  const four = page.get("real-gaps-rule").textContent;
+  for (const bad of ["3", "24", "0", "-1", "1.5", "<b>", "constructor", ""]) {
+    page.pick("real-gap-block", bad);
+    assert.equal(page.get("real-gaps-rule").textContent, four, bad);
+  }
+  assertOnlyPlainText(page);
+});
+
+test("the Markdown summary has the five biggest gaps and the whole ranking rule", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.type("targetMinutes", "60");
+  page.get("real-markdown").fire("click");
+  let text = page.get("real-markdown-box-text").value;
+  assert.ok(text.includes("**Coverage gaps, biggest first**\n\n| Rank | When leads arrived | Leads | Never answered | Share never answered | Median wait | Missed target |\n"));
+  // The five rows are the first five on the page, word for word.
+  const rows = page.get("real-gaps-rows").children;
+  rows.slice(0, 5).forEach((row) => assert.ok(text.includes("| " + row.children.map((cell) => cell.textContent).join(" | ") + " |\n")));
+  assert.ok(!text.includes("| " + rows[5].children.map((cell) => cell.textContent).join(" | ") + " |"));
+  assert.ok(text.includes("\nShowing 5 of 20 ranked blocks.\n"));
+  // The rule is carried whole, in the page's own sentences, and none of it is cut short.
+  const rule = page.get("real-gaps-rule").textContent;
+  const parts = text.split("\n").filter((line) => line !== "" && rule.includes(line));
+  assert.equal(parts.join(" "), rule);
+  assert.equal(parts.length, 3);
+  assert.ok(text.includes("\n" + page.get("real-gaps-top").textContent + "\n"));
+  assert.ok(text.includes("\n20 blocks with fewer than 5 leads not ranked: 54 leads in all, 0 never answered.\n"));
+  assert.doesNotMatch(text, /\.\.\.\n/);
+  // With business hours on, the caption says which time the waits are in.
+  page.pick("real-hours", "business");
+  page.get("real-markdown").fire("click");
+  assert.ok(page.get("real-markdown-box-text").value.includes("**Coverage gaps, biggest first, waits in business hours time**"));
+  page.pick("real-hours", "all");
+  // When nothing is ranked there is no table, and the sentence and the counts are still there.
+  page.pick("real-gap-min", "500");
+  page.get("real-markdown").fire("click");
+  text = page.get("real-markdown-box-text").value;
+  assert.ok(!text.includes("| Rank |"));
+  assert.ok(text.includes("\nNo block of 4 hours has 500 leads or more, so nothing is ranked."));
+  assert.ok(text.includes("\n40 blocks with fewer than 500 leads not ranked: 363 leads in all, 4 never answered.\n"));
+});
+
+test("hostile file text never reaches the gap table, its download, or the grid in the summary", () => {
+  const { serialize, parse } = require("../csv.js");
+  const rows = [["created_at", "first_response_at", "owner"]];
+  hostile.forEach((text, index) => {
+    // Hostile dates, hostile response cells, and hostile names beside good dates.
+    rows.push([text, "2026-03-02 10:00", text]);
+    rows.push(["2026-03-0" + (2 + (index % 5)) + " 09:1" + index, text, text]);
+    for (let i = 0; i < 6; i++) rows.push(["2026-03-0" + (2 + (index % 5)) + " 09:0" + i, i === 0 ? "" : "2026-03-0" + (2 + (index % 5)) + " 1" + i + ":00", text]);
+  });
+  const page = openPage();
+  page.load(serialize(rows));
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-gaps").hidden, false);
+  const cells = page.get("real-gaps-rows").children.flatMap((row) => row.children.map((cell) => cell.textContent));
+  assert.ok(cells.length >= 7);
+  for (const text of cells) assert.match(text, /^[A-Za-z0-9 ,.%]+$/);
+  for (const id of ["real-gaps-top", "real-gaps-rule", "real-gaps-note"]) {
+    for (const text of hostile) assert.ok(!page.get(id).textContent.includes(text), id);
+  }
+  page.get("real-gaps-save").fire("click");
+  const file = parse(page.downloads[0].text);
+  for (const row of file.rows) {
+    assert.match(row[1], /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day$/);
+    row.forEach((cell, index) => index === 1 || assert.match(cell, /^(\d+(\.\d+)?)?$/));
+  }
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  const from = text.indexOf("**Response time by day and hour of arrival**");
+  const to = text.indexOf("**Week by week**");
+  assert.ok(from > 0 && to > from);
+  const part = text.slice(from, to);
+  assert.ok(part.includes("**Coverage gaps, biggest first**"));
+  assert.match(part.replace(/\*\*[^*]+\*\*/g, ""), /^[A-Za-z0-9 ,.%|()\n-]+$/);
+  assertOnlyPlainText(page);
+});
+
+test("a 200,000 row file fills the gap finder quickly and its download stays small", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.load(bigFile());
+  page.pick("real-mode", "stamps");
+  const start = Date.now();
+  page.pick("real-gap-block", "1");
+  const pickMs = Date.now() - start;
+  assert.equal(page.get("real-gaps-rows").children.length, 10);
+  assert.match(page.get("real-gaps-note").textContent, /^200,000 leads placed in 168 blocks, 4,000 of them never answered\. 168 blocks are ranked, and the first 10 are shown\./);
+  page.get("real-gaps-save").fire("click");
+  const file = parse(page.downloads[0].text);
+  assert.equal(file.rows.length, 168);
+  assert.equal(file.rows.reduce((total, row) => total + Number(row[4]), 0), 200000);
+  assert.ok(pickMs < 10000, `changing the block length took ${pickMs} ms`);
+});
+
+test("a shared link is the same as before: it carries none of the new settings", () => {
+  const app = read("app.js");
+  assert.match(app, /var shared = fields\.concat\(\["oneTimeCost", "monthlyCost", "goal", "staffHours", "handleMinutes", "staffShare"\]\);/);
+  const link = app.slice(app.indexOf("function scenarioLink()"), app.indexOf("function readHash()"));
+  assert.doesNotMatch(link, /real-|gap/);
 });

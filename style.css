@@ -776,8 +776,18 @@ details + details,
 /* Business hours beside clock time, the leads that missed the target, and the weeks. */
 #real-clock,
 #real-missed,
+#real-gaps,
 #real-trend {
   margin-top: 1.5rem;
+}
+
+/* The grid cell that shows the median with the number of leads under it. */
+.heat-pair span {
+  display: block;
+}
+
+.heat-pair span + span {
+  color: var(--muted);
 }
 
 #real-clock {
