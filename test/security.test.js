@@ -62,8 +62,14 @@ test("a scenario link only fills the form from parsed numbers and known choices"
   // The two choices are checked against fixed lists.
   assert.match(reader, /CURRENCIES\.indexOf\(code\) !== -1/);
   assert.match(reader, /PERIODS\.indexOf\(period\) !== -1 \? period : "month"/);
+  // A link is applied as sent, so the reader also switches the breakdown off and puts a
+  // field the link does not carry back to the value the page starts with. Both are fixed
+  // values of the page's own, never text from the link.
+  assert.match(reader, /byId\("breakdown"\)\.value = "none"/);
+  assert.match(reader, /field\.value = typeof field\.defaultValue === "string" \? field\.defaultValue : ""/);
+  assert.match(reader, /byId\("currency"\)\.value = knownCode \? code : "USD"/);
   // Nothing else in the reader writes to a field.
-  assert.equal(reader.match(/\.value = /g).length, 3);
+  assert.equal(reader.match(/\.value = /g).length, 5);
 });
 
 test("there are no dependencies to compromise", () => {
@@ -83,8 +89,10 @@ test("typing never changes the address, so inputs stay out of browser history", 
 // A stand-in for the page, with just enough of the DOM to run app.js in Node.
 // It records every element the script makes and every attribute it sets, so
 // the tests below can check where text from a file ends up.
-function openPage() {
+function openPage(options) {
   const vm = require("node:vm");
+  // Handlers the script puts on the window, such as the one for a pasted scenario link.
+  const windowListeners = {};
   const made = [];
   // Every file the page saves: its name, its text, and the link that saved it.
   const downloads = [];
@@ -159,21 +167,26 @@ function openPage() {
     },
   };
   // Form fields start with the values index.html gives them.
-  for (const [, id, value] of html.matchAll(/<input\s+id="([^"]+)"[^>]*\svalue="([^"]*)"/g)) document.getElementById(id).value = value;
+  for (const [, id, value] of html.matchAll(/<input\s+id="([^"]+)"[^>]*\svalue="([^"]*)"/g)) {
+    document.getElementById(id).value = value;
+    document.getElementById(id).defaultValue = value;
+  }
   for (const [, id, options] of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
     const first = options.match(/<option value="([^"]*)"/);
     if (first) document.getElementById(id).value = first[1];
   }
   const window = {
     document,
-    location: { hash: "", href: "http://localhost/" },
+    location: { hash: (options && options.hash) || "", href: "http://localhost/" },
     history: { replaceState() {} },
     navigator: {},
     setTimeout() {},
     Intl,
     URLSearchParams,
     print() {},
-    addEventListener() {},
+    addEventListener(type, handler) {
+      (windowListeners[type] = windowListeners[type] || []).push(handler);
+    },
     SpeedToLead: require("../calc.js"),
     SpeedToLeadCsv: require("../csv.js"),
     SpeedToLeadSummary: require("../summary.js"),
@@ -210,6 +223,16 @@ function openPage() {
     made,
     downloads,
     get: (id) => document.getElementById(id),
+    // Types a value into a field of the main form.
+    type(id, value) {
+      document.getElementById(id).value = String(value);
+      document.getElementById("inputs").fire("input");
+    },
+    // Pastes a scenario link into the address bar of the open tab.
+    paste(hash) {
+      window.location.hash = hash;
+      (windowListeners.hashchange || []).forEach((handler) => handler());
+    },
     // Loads CSV text the way picking a file does.
     load(text) {
       document.getElementById("real-file").fire("change", { target: { files: [{ size: text.length, text }], value: "" } });
@@ -1748,4 +1771,73 @@ test("a 200,000 row file sorts the missed list and fills the share grid quickly"
   assert.equal(page.downloads[0].text.split("\r\n").length, missed + 1);
   assert.ok(pickMs < 15000, `two changes took ${pickMs} ms`);
   assert.ok(saveMs < 5000, `the download took ${saveMs} ms`);
+});
+
+// Review fixes: a scenario link in a tab that is already in use, and the payback wording
+
+const LINK = "#leadsPerMonth=800&conversionRate=12&closeRate=25&dealValue=9000&currentMinutes=120&targetMinutes=10&decay=8";
+
+test("a scenario link pasted into a tab that has a breakdown, costs and a goal is applied as sent", () => {
+  const fresh = openPage({ hash: LINK });
+  const page = openPage();
+  // The tab is already in use: a breakdown by source, costs, a goal per year, and euros.
+  page.type("breakdown", "sources");
+  page.type("oneTimeCost", "5000");
+  page.type("monthlyCost", "200");
+  page.type("goal", "90000");
+  page.type("goalPeriod", "year");
+  page.type("currency", "EUR");
+  page.type("staffHours", "12");
+  assert.equal(page.get("leadsPerMonth").disabled, true);
+  assert.equal(page.get("payback").hidden, false);
+  page.paste(LINK);
+  // The breakdown is off, so the two fields it replaces can be typed in again.
+  assert.equal(page.get("breakdown").value, "none");
+  assert.equal(page.get("leadsPerMonth").disabled, false);
+  assert.equal(page.get("currentMinutes").disabled, false);
+  assert.equal(page.get("source-fields").hidden, true);
+  assert.equal(page.get("segments").hidden, true);
+  // What the link does not carry is back to how a new tab has it.
+  assert.equal(page.get("oneTimeCost").value, "");
+  assert.equal(page.get("monthlyCost").value, "");
+  assert.equal(page.get("goal").value, fresh.get("goal").value);
+  assert.equal(page.get("goalPeriod").value, "month");
+  assert.equal(page.get("currency").value, "USD");
+  assert.equal(page.get("payback").hidden, true);
+  // Every figure is the one a new tab shows for the same link.
+  const ids = ["leadsPerMonth", "conversionRate", "closeRate", "dealValue", "currentMinutes", "targetMinutes", "decay", "staffHours", "handleMinutes", "staffShare", "goal"];
+  for (const id of ids) assert.equal(page.get(id).value, fresh.get(id).value, id);
+  assert.equal(page.get("leadsPerMonth").value, "800");
+  for (const id of ["annualGap", "monthlyGap", "extraDeals", "currentRate", "targetRate", "staffReps", "finder-note"]) {
+    assert.ok(fresh.get(id).textContent.length > 0, id);
+    assert.equal(page.get(id).textContent, fresh.get(id).textContent, id);
+  }
+});
+
+test("an old link with no staffing fields keeps the page's own staffing values, and a link with none of the known fields changes nothing", () => {
+  const page = openPage({ hash: LINK });
+  // The staffing fields were added after the first links were shared. They keep the values the page starts with.
+  for (const id of ["staffHours", "handleMinutes", "staffShare"]) {
+    assert.match(page.get(id).value, /^\d+(\.\d+)?$/, id);
+    assert.equal(page.get(id).value, page.get(id).defaultValue, id);
+  }
+  assert.equal(page.get("staffing-error").hidden, true);
+  // A link that carries costs, a goal per year and a currency still fills them.
+  const full = openPage({ hash: LINK + "&oneTimeCost=5000&monthlyCost=200&goal=90000&goalPeriod=year&currency=GBP&staffHours=30" });
+  assert.equal(full.get("oneTimeCost").value, "5000");
+  assert.equal(full.get("monthlyCost").value, "200");
+  assert.equal(full.get("goal").value, "90000");
+  assert.equal(full.get("goalPeriod").value, "year");
+  assert.equal(full.get("currency").value, "GBP");
+  assert.equal(full.get("staffHours").value, "30");
+  // Text after the # that is not a scenario leaves a tab in use alone.
+  const used = openPage();
+  used.type("breakdown", "hours");
+  used.type("oneTimeCost", "5000");
+  used.type("currency", "EUR");
+  used.paste("#real");
+  used.paste("#leadsPerMonth=%3Cscript%3E&currency=XXX&goalPeriod=never");
+  assert.equal(used.get("breakdown").value, "hours");
+  assert.equal(used.get("oneTimeCost").value, "5000");
+  assert.equal(used.get("currency").value, "EUR");
 });

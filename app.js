@@ -203,23 +203,43 @@
   }
 
   // Fills the form from a scenario link, then removes the numbers from the address.
+  // The link is applied as it was sent, the same in a tab that is already in
+  // use as in a new one: the breakdown is switched off, because a link carries
+  // the blended total, and a field the link does not carry goes back to the
+  // value the page starts with, so no cost or goal is left over from before.
+  // A link with nothing this page can read changes nothing.
   function readHash() {
     if (location.hash.length < 2) return;
     var params = new URLSearchParams(location.hash.slice(1));
+    var numbers = {};
+    var found = 0;
     shared.forEach(function (id) {
       var raw = params.get(id);
       if (raw === null || !/^[0-9.eE+-]{1,24}$/.test(raw)) return;
       var value = Number(raw);
-      // The field is set from the parsed number, never from the link's text.
-      if (isFinite(value) && value >= 0) byId(id).value = String(value);
+      if (isFinite(value) && value >= 0) {
+        numbers[id] = value;
+        found += 1;
+      }
     });
     // The currency is only ever one of the codes this page already knows.
     var code = params.get("currency");
-    if (code !== null && CURRENCIES.indexOf(code) !== -1) byId("currency").value = code;
-    // The same goes for the goal's period. A link with a goal and no period means per month.
-    var period = params.get("goalPeriod");
-    if (/^[0-9.eE+-]{1,24}$/.test(params.get("goal") || "") && Number(params.get("goal")) >= 0)
+    var knownCode = code !== null && CURRENCIES.indexOf(code) !== -1;
+    if (knownCode) found += 1;
+    if (found > 0) {
+      byId("breakdown").value = "none";
+      shared.forEach(function (id) {
+        var field = byId(id);
+        var value = numbers[id];
+        // The field is set from the parsed number, never from the link's text.
+        if (value !== undefined) byId(id).value = String(value);
+        else field.value = typeof field.defaultValue === "string" ? field.defaultValue : "";
+      });
+      byId("currency").value = knownCode ? code : "USD";
+      // The same goes for the goal's period. A link with a goal and no period means per month.
+      var period = params.get("goalPeriod");
       byId("goalPeriod").value = PERIODS.indexOf(period) !== -1 ? period : "month";
+    }
     try {
       history.replaceState(null, "", location.href.split("#")[0]);
     } catch (error) {
