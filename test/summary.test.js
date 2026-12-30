@@ -49,7 +49,7 @@ test("a bare web address does not become a link", () => {
   assert.equal(escapeMarkdown("http://evil.example/a"), "http\\://evil.example/a");
   assert.equal(escapeMarkdown("see HTTPS://evil.example"), "see HTTPS\\://evil.example");
   assert.equal(escapeMarkdown("ftp://evil.example"), "ftp\\://evil.example");
-  assert.equal(escapeMarkdown("mailto:someone@evil.example"), "mailto\\:someone@&#8203;evil.example");
+  assert.equal(escapeMarkdown("mailto:someone@evil.example"), "mailto\\:someone@<!-- -->evil.example");
   assert.equal(escapeMarkdown("www.evil.example"), "www\\.evil.example");
   assert.equal(escapeMarkdown("Www.evil.example"), "Www\\.evil.example");
   assert.equal(escapeMarkdown("<https://evil.example>"), "&lt;https\\://evil.example&gt;");
@@ -167,25 +167,34 @@ test("a short row is padded and a long row is cut to the header's width", () => 
 });
 
 // How a GitHub-flavoured Markdown renderer reads a line of text before it
-// looks for bare email addresses: escapes and entities are already turned
-// back into characters and the pieces are joined, so a backslash or an
-// entity in place of the "@" would not stop the link. This reads the text
-// the same way and applies the renderer's rule for an address.
+// looks for bare email addresses: backslashes and entities are already turned
+// back into characters and the pieces of text are joined, so neither one in
+// place of the "@" stops the link. Only something that is not text, such as
+// an HTML comment, splits the line. This reads each piece the same way and
+// applies the renderer's rule for an address.
 function findsEmail(markdown) {
-  const read = markdown
-    .replace(/&#(\d+);/g, (match, code) => String.fromCodePoint(Number(code)))
-    .replace(/&amp;/g, "&")
-    .replace(/\\([!-\/:-@\[-`{-~])/g, "$1");
-  return /[A-Za-z0-9.+_-]+@[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]/.test(read);
+  return markdown.split("<!-- -->").some((piece) => {
+    const read = piece
+      .replace(/&#(\d+);/g, (match, code) => String.fromCodePoint(Number(code)))
+      .replace(/&amp;/g, "&")
+      .replace(/\\([!-\/:-@\[-`{-~])/g, "$1");
+    return /[A-Za-z0-9.+_-]+@[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]/.test(read);
+  });
 }
 
-test("a bare email address does not become a mailto link", () => {
+test("a bare email address does not become a mailto link, and an at sign before a name is not a mention", () => {
   // The check itself sees an address, however the at sign is written.
   assert.equal(findsEmail("bob@evil.example"), true);
   assert.equal(findsEmail("bob\\@evil.example"), true);
   assert.equal(findsEmail("bob&#64;evil.example"), true);
-  // A zero width space after the at sign ends the address before its domain.
-  assert.equal(escapeMarkdown("bob@evil.example"), "bob@&#8203;evil.example");
+  assert.equal(findsEmail("bob@&#8203;evil.example"), false);
+  // An empty HTML comment after the at sign splits the address in two.
+  assert.equal(escapeMarkdown("bob@evil.example"), "bob@<!-- -->evil.example");
+  assert.equal(escapeMarkdown("cc @team now"), "cc @<!-- -->team now");
+  assert.equal(escapeMarkdown("a@b@c.example"), "a@<!-- -->b@<!-- -->c.example");
+  // An at sign with no letter or digit after it is left alone.
+  assert.equal(escapeMarkdown("5 @ $2"), "5 @ $2");
+  assert.equal(escapeMarkdown("ends with @"), "ends with @");
   for (const value of [
     "bob@evil.example",
     "Rep A <bob@evil.example>",
@@ -196,20 +205,21 @@ test("a bare email address does not become a mailto link", () => {
     "bob@@evil.example",
     "bob\\@evil.example",
     "bob&#64;evil.example",
+    "@team",
     "bob@" + "x".repeat(200) + ".example",
   ]) {
     const out = escapeMarkdown(value);
     assert.equal(findsEmail(out), false, out);
-    // Every at sign is followed by the zero width space, and nothing else is added.
-    assert.doesNotMatch(out, /@(?!&#8203;)/);
-    assert.equal(out.split("@&#8203;").length, value.slice(0, MAX_VALUE).split("@").length);
+    assert.doesNotMatch(out, /@[A-Za-z0-9]/, out);
+    // The comment is the only markup in the value: every angle bracket from the value itself is an entity.
+    assert.doesNotMatch(out.split("@<!-- -->").join("@"), /[<>]/, out);
   }
-  // A handle with no domain keeps its at sign and gains the same space, so it reads the same.
-  assert.equal(escapeMarkdown("@team"), "@&#8203;team");
-  // The entity is written after the ampersand escape, so it is not escaped again.
-  assert.equal(escapeMarkdown("a&b@c"), "a&amp;b@&#8203;c");
-  // In a table, an owner that is an address stays text in its cell.
-  const text = buildMarkdown({ title: "T", sections: [{ heading: "H", items: [["Owner", "bob@evil.example"]], tables: [{ headers: ["Value"], rows: [["amy@evil.example"]] }], notes: ["cc carl@evil.example"] }] });
+  // A value cannot use the comment to hide or open markup of its own.
+  assert.equal(escapeMarkdown("x@<!-- --><b>"), "x@&lt;!-- --&gt;&lt;b&gt;");
+  assert.equal(escapeMarkdown("@--><script>"), "@--&gt;&lt;script&gt;");
+  // In a table, an owner that is an address stays text in its cell, and the row keeps its cells.
+  const text = buildMarkdown({ title: "T", sections: [{ heading: "H", items: [["Owner", "bob@evil.example"]], tables: [{ headers: ["Value", "Leads"], rows: [["amy@evil.example", "3"]] }], notes: ["cc carl@evil.example"] }] });
   assert.equal(findsEmail(text), false);
-  assert.equal(text.match(/@&#8203;/g).length, 3);
+  assert.equal(text.match(/@<!-- -->/g).length, 3);
+  assert.ok(text.includes("| amy@<!-- -->evil.example | 3 |"));
 });

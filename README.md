@@ -163,7 +163,7 @@ There are two **Copy summary as Markdown** buttons, one under the result and one
 
 The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
 
-Text from your file, such as a rep name, a source, or a column header, is made safe before it goes into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address is broken so it does not turn into a link, and a value longer than 80 characters is cut. An email address does not turn into a mail link either: a zero width space, written as `&#8203;`, goes after every `@`. It cannot be seen once the Markdown is shown, but an address copied from there carries it, so take an address from your CRM, not from the summary. The summary is text on your clipboard. Nothing is sent anywhere.
+Text from your file, such as a rep name, a source, or a column header, is made safe before it goes into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address is broken so it does not turn into a link, and a value longer than 80 characters is cut. An email address is broken with an empty HTML comment, `@<!-- -->`, which shows nothing where Markdown is rendered, so it does not turn into a mail link. The summary is text on your clipboard. Nothing is sent anywhere.
 
 From the made-up sample, read from two timestamps with business hours on:
 

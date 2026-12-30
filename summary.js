@@ -35,12 +35,13 @@
       .replace(/\bwww\./gi, function (match) {
         return match.slice(0, 3) + "\\.";
       })
-      // A renderer finds a bare email address after it has turned escapes and
-      // entities back into characters, so a backslash or an entity in place
-      // of the "@" would not stop the link. A zero width space after the "@"
-      // does: the address ends before its domain. It is written as an entity
-      // so it can be seen in the Markdown itself.
-      .replace(/@/g, "@&#8203;");
+      // A bare email address, or an at sign before a name, would become a
+      // link or a mention. Renderers join the text around a backslash or an
+      // entity again before they look for one, so neither stops it. An empty
+      // HTML comment does: it shows nothing and splits the text in two. It is
+      // the page's own fixed text, added after every "<" and ">" from the
+      // value has been turned into an entity.
+      .replace(/@(?=[A-Za-z0-9])/g, "@<!-- -->");
   }
 
   function tableLines(table) {
