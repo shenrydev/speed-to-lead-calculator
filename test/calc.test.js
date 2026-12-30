@@ -1987,3 +1987,195 @@ test("a file where every lead was never answered still gets a grid when a target
   // Leads with no response time that are not marked as never answered are not placed.
   assert.equal(arrivalGrid([{ when: "2026-03-02 09:05", minutes: null }], { targetMinutes: 5 }).ok, false);
 });
+
+// The coverage gap finder: blocks of the week ranked by how leads fared
+
+const { coverageGaps, gapExport, GAP_BLOCKS, MAX_GAPS_SHOWN } = require("../calc.js");
+
+// Leads for one block: `answered` response times and `never` leads with no answer.
+// 2026-03-02 is a Monday, so day 0 is Monday.
+function gapLeads(day, hour, answered, never) {
+  const when = "2026-03-0" + (2 + day) + " " + (hour < 10 ? "0" : "") + hour + ":30";
+  return answered
+    .map((minutes) => ({ when, minutes, never: false }))
+    .concat(Array.from({ length: never || 0 }, () => ({ when, minutes: NaN, never: true })));
+}
+
+test("coverage gaps count leads, never answered and the median wait for each block", () => {
+  const gaps = coverageGaps(gapLeads(0, 9, [10, 20, 30, 400], 1).concat(gapLeads(1, 22, [5, 5, 5, 5, 5])), { targetMinutes: 30 });
+  assert.equal(gaps.ok, true);
+  assert.equal(gaps.blockHours, 4);
+  assert.equal(gaps.minLeads, 5);
+  assert.equal(gaps.target, 30);
+  assert.equal(gaps.placed, 10);
+  assert.equal(gaps.neverPlaced, 1);
+  assert.equal(gaps.total, 2);
+  const [first, second] = gaps.ranked;
+  assert.deepEqual(
+    { rank: first.rank, dayName: first.dayName, startHour: first.startHour, endHour: first.endHour, leads: first.leads, answered: first.answered, never: first.never },
+    { rank: 1, dayName: "Monday", startHour: 8, endHour: 12, leads: 5, answered: 4, never: 1 },
+  );
+  assert.equal(first.neverShare, 0.2);
+  assert.equal(first.median, 25);
+  // Answered in exactly the target time is within it. One late and one never answered missed.
+  assert.equal(first.late, 1);
+  assert.equal(first.missed, 2);
+  assert.equal(first.missedShare, 0.4);
+  assert.deepEqual([second.rank, second.dayName, second.startHour, second.endHour, second.leads, second.missed, second.median], [2, "Tuesday", 20, 24, 5, 0, 5]);
+  assert.deepEqual(gaps.thin, []);
+});
+
+test("the ranking rule is share missed, then share never answered, then median wait, then leads, then the earlier block", () => {
+  const records = []
+    // Same share missed (all of them), told apart by the share never answered.
+    .concat(gapLeads(0, 0, [100, 100, 100, 100], 1))
+    .concat(gapLeads(0, 4, [100, 100, 100], 2))
+    // Same share missed and none never answered, told apart by the median wait.
+    .concat(gapLeads(0, 8, [90, 90, 90, 90, 90]))
+    .concat(gapLeads(0, 12, [500, 500, 500, 500, 500]))
+    // Same on all three, told apart by the number of leads.
+    .concat(gapLeads(1, 0, [70, 70, 70, 70, 70]))
+    .concat(gapLeads(1, 4, [70, 70, 70, 70, 70, 70]))
+    // Same on everything, so the earlier day and hour comes first.
+    .concat(gapLeads(3, 8, [65, 65, 65, 65, 65]))
+    .concat(gapLeads(2, 20, [65, 65, 65, 65, 65]))
+    // A lower share missed comes after all of those, however slow its misses were.
+    .concat(gapLeads(4, 0, [1, 1, 1, 1, 9000], 0))
+    .concat(gapLeads(4, 4, [1, 1, 1, 1, 1, 1]));
+  const gaps = coverageGaps(records, { targetMinutes: 60 });
+  assert.deepEqual(
+    gaps.ranked.map((block) => block.dayName + " " + block.startHour),
+    ["Monday 4", "Monday 0", "Monday 12", "Monday 8", "Tuesday 4", "Tuesday 0", "Wednesday 20", "Thursday 8", "Friday 0", "Friday 4"],
+  );
+  assert.deepEqual(gaps.ranked.map((block) => block.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  // A block where nobody was answered has no median and waits longest of all.
+  const silent = coverageGaps(gapLeads(0, 0, [], 5).concat(gapLeads(0, 4, [9000, 9000, 9000, 9000, 9000])), { targetMinutes: 60 });
+  assert.equal(silent.ranked[0].median, null);
+  assert.equal(silent.ranked[0].neverShare, 1);
+  assert.equal(silent.ranked[1].median, 9000);
+});
+
+test("with no usable target the ranking starts at the share never answered and says nothing about misses", () => {
+  const records = gapLeads(0, 0, [5000, 5000, 5000, 5000, 5000]).concat(gapLeads(0, 4, [2, 2, 2, 2], 1));
+  for (const target of [undefined, NaN, 0, -5, 1e9, "60", null]) {
+    const gaps = coverageGaps(records, { targetMinutes: target });
+    assert.equal(gaps.target, null);
+    assert.deepEqual(gaps.ranked.map((block) => block.startHour), [4, 0]);
+    for (const block of gaps.ranked) assert.deepEqual([block.late, block.missed, block.missedShare], [null, null, null]);
+    assert.deepEqual(gapExport(gaps)[0], ["Rank", "Day", "Start hour", "End hour", "Leads", "Answered", "Never answered", "Never answered (%)", "Median wait (minutes)"]);
+  }
+});
+
+test("blocks under the minimum lead count are not ranked and still show their counts", () => {
+  const records = gapLeads(0, 0, [10, 10, 10, 10, 10, 10]).concat(gapLeads(5, 12, [9000], 1)).concat(gapLeads(6, 20, [], 1));
+  const gaps = coverageGaps(records, { targetMinutes: 30, minLeads: 3 });
+  // Two thin blocks where every lead missed do not outrank the one block with enough leads.
+  assert.equal(gaps.total, 1);
+  assert.equal(gaps.ranked[0].dayName, "Monday");
+  assert.equal(gaps.ranked[0].missed, 0);
+  assert.deepEqual(gaps.thin.map((block) => [block.rank, block.dayName, block.leads, block.never, block.missed]), [[null, "Saturday", 2, 1, 2], [null, "Sunday", 1, 1, 1]]);
+  assert.equal(gaps.thinLeads, 3);
+  assert.equal(gaps.thinNever, 2);
+  // Every lead is in a ranked block or a thin one.
+  assert.equal(gaps.ranked.reduce((sum, block) => sum + block.leads, 0) + gaps.thinLeads, gaps.placed);
+  // With a minimum of 1 every block is ranked, and with a high one none is.
+  assert.equal(coverageGaps(records, { targetMinutes: 30, minLeads: 1 }).thin.length, 0);
+  const none = coverageGaps(records, { targetMinutes: 30, minLeads: 7 });
+  assert.equal(none.ok, true);
+  assert.equal(none.total, 0);
+  assert.equal(none.thin.length, 3);
+  // The default is 5 leads.
+  assert.equal(coverageGaps(records, {}).minLeads, 5);
+  assert.equal(coverageGaps(records).minLeads, 5);
+});
+
+test("the minimum lead count must be a whole number from 1 to 200,000, and nothing is guessed from a bad one", () => {
+  const records = gapLeads(0, 0, [10, 10, 10, 10, 10]);
+  for (const bad of [0, -1, 2.5, NaN, Infinity, "5", null, 200001, {}, []]) {
+    const gaps = coverageGaps(records, { minLeads: bad });
+    assert.equal(gaps.ok, false, String(bad));
+    assert.match(gaps.message, /whole number from 1 to 200000/);
+    assert.equal(gaps.ranked, undefined);
+  }
+  assert.equal(coverageGaps(records, { minLeads: 200000 }).ok, true);
+});
+
+test("blocks can be 1, 2 or 4 hours long, and any other length means 4", () => {
+  assert.deepEqual(GAP_BLOCKS, [1, 2, 4]);
+  const records = gapLeads(0, 9, [10, 10, 10]).concat(gapLeads(0, 10, [50, 50, 50])).concat(gapLeads(0, 11, [90, 90, 90]));
+  const one = coverageGaps(records, { blockHours: 1, minLeads: 1, targetMinutes: 30 });
+  assert.deepEqual(one.ranked.map((block) => [block.startHour, block.endHour, block.leads]), [[11, 12, 3], [10, 11, 3], [9, 10, 3]]);
+  const two = coverageGaps(records, { blockHours: 2, minLeads: 1, targetMinutes: 30 });
+  assert.deepEqual(two.ranked.map((block) => [block.startHour, block.endHour, block.leads]), [[10, 12, 6], [8, 10, 3]]);
+  for (const length of [4, 3, 0, 24, "1", NaN, undefined, -1]) {
+    const gaps = coverageGaps(records, { blockHours: length, minLeads: 1, targetMinutes: 30 });
+    assert.equal(gaps.blockHours, 4);
+    assert.deepEqual(gaps.ranked.map((block) => [block.startHour, block.endHour, block.leads]), [[8, 12, 9]]);
+  }
+  // The last block of a day ends at hour 24 and Sunday is the last day.
+  const late = coverageGaps([{ when: "2026-03-08 23:59", minutes: 5 }], { blockHours: 1, minLeads: 1 });
+  assert.deepEqual([late.ranked[0].dayName, late.ranked[0].startHour, late.ranked[0].endHour], ["Sunday", 23, 24]);
+});
+
+test("coverage gaps follow the time zone setting and leave out what cannot be placed", () => {
+  const records = [
+    { when: "2026-03-02 01:30", minutes: 10 },
+    { when: "2026-03-02T01:45:00Z", minutes: NaN, never: true },
+    { when: "not a date", minutes: 10 },
+    { when: "", minutes: NaN, never: true },
+    { when: "2026-03-02 09:00", minutes: NaN },
+    { when: "2026-03-02 09:00", minutes: -4 },
+    { when: "2026-03-02 09:00", minutes: "12" },
+  ];
+  const plain = coverageGaps(records, { minLeads: 1 });
+  assert.deepEqual([plain.placed, plain.neverPlaced, plain.badDates, plain.skipped], [2, 1, 2, 3]);
+  assert.deepEqual([plain.ranked[0].dayName, plain.ranked[0].startHour, plain.ranked[0].leads, plain.ranked[0].never], ["Monday", 0, 2, 1]);
+  // Five hours west of UTC, 1:30 am on Monday is 8:30 pm on Sunday.
+  const moved = coverageGaps(records, { minLeads: 1, offsetMinutes: -300 });
+  assert.deepEqual([moved.ranked[0].dayName, moved.ranked[0].startHour, moved.ranked[0].leads], ["Sunday", 20, 2]);
+  // Response times are held to the same limits as everywhere else.
+  const clamped = coverageGaps([{ when: "2026-03-02 01:30", minutes: 0 }, { when: "2026-03-02 01:31", minutes: 1e12 }], { minLeads: 1 });
+  assert.equal(clamped.ranked[0].median, (1 + 525600) / 2);
+  // Nothing to place is said plainly.
+  assert.match(coverageGaps([{ when: "soon", minutes: 5 }]).message, /No dates in that column could be read/);
+  assert.match(coverageGaps([{ when: "2026-03-02 09:00", minutes: NaN }]).message, /nothing to rank/);
+  assert.equal(coverageGaps([]).ok, false);
+});
+
+test("hostile text in a date cell never becomes a block or a name", () => {
+  const records = ["__proto__", "constructor", "<script>alert(1)</script>", '=HYPERLINK("http://evil.example")', "2026-03-02 09:00" + "9".repeat(60), {}, null, undefined, 7].map(
+    (when) => ({ when, minutes: 10, never: false }),
+  );
+  const gaps = coverageGaps(records.concat(gapLeads(2, 14, [30, 30, 30, 30, 30])), { targetMinutes: 5 });
+  assert.equal(gaps.badDates, 9);
+  assert.equal(gaps.placed, 5);
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  for (const row of gapExport(gaps).slice(1)) {
+    assert.ok(days.includes(row[1]));
+    for (const cell of row.slice(2)) assert.equal(typeof cell, "number");
+  }
+});
+
+test("the gap download has every block with a lead, ranked first, and every row has its lead count", () => {
+  const records = gapLeads(0, 8, [10, 10, 10, 50, 50], 1).concat(gapLeads(1, 8, [1, 1, 1, 1, 1])).concat(gapLeads(6, 0, [], 2)).concat(gapLeads(2, 16, [7.333]));
+  const gaps = coverageGaps(records, { targetMinutes: 30 });
+  assert.deepEqual(gapExport(gaps), [
+    ["Rank", "Day", "Start hour", "End hour", "Leads", "Answered", "Never answered", "Never answered (%)", "Median wait (minutes)", "Missed target", "Missed target (%)"],
+    [1, "Monday", 8, 12, 6, 5, 1, 16.7, 10, 3, 50],
+    [2, "Tuesday", 8, 12, 5, 5, 0, 0, 1, 0, 0],
+    ["", "Wednesday", 16, 20, 1, 1, 0, 0, 7.33, 0, 0],
+    ["", "Sunday", 0, 4, 2, 0, 2, 100, "", 2, 100],
+  ]);
+  // A result that is not ok gives the header row only.
+  assert.equal(gapExport(coverageGaps([])).length, 1);
+  assert.equal(gapExport(null).length, 1);
+  // The page shows the first ten ranked blocks unless it asks for more.
+  const many = [];
+  for (let day = 0; day < 7; day++) for (let hour = 0; hour < 24; hour += 4) many.push(...gapLeads(day, hour, [10, 20, 30, 40, 50 + day + hour]));
+  const shown = coverageGaps(many, { targetMinutes: 30 });
+  assert.equal(MAX_GAPS_SHOWN, 10);
+  assert.deepEqual([shown.total, shown.ranked.length, shown.rest], [42, 10, 32]);
+  const all = coverageGaps(many, { targetMinutes: 30, limit: 168 });
+  assert.deepEqual([all.ranked.length, all.rest], [42, 0]);
+  assert.equal(gapExport(all).length, 43);
+});

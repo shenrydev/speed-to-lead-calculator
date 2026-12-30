@@ -916,6 +916,160 @@
     return shown / scale;
   }
 
+  // The coverage gap finder. It sorts leads into blocks of the week by when
+  // each one arrived, a day and a run of 1, 2 or 4 hours, and ranks the
+  // blocks where leads waited longest or were never answered. Each record is
+  // { when, minutes, never }, the same as for arrivalGrid(). A lead with a
+  // response time counts as answered. A lead marked `never` counts as never
+  // answered. Any other lead has no usable response time and is left out and
+  // counted in `skipped`. A lead whose arrival date cannot be read has no
+  // block to go in and is counted in `badDates`.
+  //
+  // Each block with a lead has: leads, answered, never, neverShare, the
+  // median wait of its answered leads (null when none was answered), and,
+  // with a `targetMinutes` from 1 minute to one year, how many missed the
+  // target (answered late, or never answered) and that share. The target is
+  // the caller's own. Nothing here says what a good response time is.
+  //
+  // The ranking rule. Only blocks with at least `minLeads` leads are ranked,
+  // so a block with one or two leads is not over-read. With a target, the
+  // order is: the highest share that missed the target first. A tie goes to
+  // the higher share never answered, then the longer median wait, then the
+  // block with more leads, then the earlier day and hour. With no target the
+  // share that missed is not known, so the order starts at the share never
+  // answered. `ranked` holds every ranked block, or the first `limit` of
+  // them. `thin` holds the blocks under the minimum, in the order of the
+  // week, with their counts, and `thinLeads` and `thinNever` add them up.
+  var GAP_BLOCKS = [1, 2, 4];
+  var MAX_GAPS_SHOWN = 10;
+  var MAX_GAP_MIN_LEADS = 200000;
+  function coverageGaps(records, options) {
+    var minLeads = options && options.minLeads !== undefined ? options.minLeads : MIN_BLOCK_LEADS;
+    if (!isNumber(minLeads) || minLeads < 1 || minLeads > MAX_GAP_MIN_LEADS || Math.floor(minLeads) !== minLeads)
+      return { ok: false, message: "The fewest leads a block needs must be a whole number from 1 to " + MAX_GAP_MIN_LEADS + "." };
+    var blockHours = options && GAP_BLOCKS.indexOf(options.blockHours) !== -1 ? options.blockHours : BLOCK_HOURS;
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_GAPS_SHOWN;
+    var dayFirst =
+      options && typeof options.dayFirst === "boolean"
+        ? options.dayFirst
+        : detectDayFirst(
+            records.map(function (record) {
+              return record.when;
+            }),
+          );
+    var offset = options ? options.offsetMinutes : null;
+    var target = options ? options.targetMinutes : NaN;
+    if (!isNumber(target) || target < MIN_MINUTES || target > MAX_MINUTES) target = null;
+    var perDay = 24 / blockHours;
+    var lists = [];
+    var nevers = [];
+    for (var i = 0; i < 7 * perDay; i++) {
+      lists.push([]);
+      nevers.push(0);
+    }
+    var placed = 0;
+    var neverPlaced = 0;
+    var badDates = 0;
+    var skipped = 0;
+    records.forEach(function (record) {
+      var answered = isNumber(record.minutes) && record.minutes >= 0;
+      if (!answered && record.never !== true) {
+        skipped += 1;
+        return;
+      }
+      var when = parseWhen(record.when, dayFirst, offset);
+      if (!when) {
+        badDates += 1;
+        return;
+      }
+      var index = when.day * perDay + Math.floor(when.hour / blockHours);
+      placed += 1;
+      if (answered) lists[index].push(Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES));
+      else {
+        nevers[index] += 1;
+        neverPlaced += 1;
+      }
+    });
+    if (placed === 0) {
+      return {
+        ok: false,
+        badDates: badDates,
+        skipped: skipped,
+        message:
+          badDates > 0
+            ? "No dates in that column could be read. Use a date with a time, like 2026-03-02 09:15 or 3/2/2026 9:15 AM."
+            : "No lead has a response time or a blank response, so there is nothing to rank.",
+      };
+    }
+    var ranked = [];
+    var thin = [];
+    var thinLeads = 0;
+    var thinNever = 0;
+    lists.forEach(function (list, index) {
+      var never = nevers[index];
+      var leads = list.length + never;
+      if (leads === 0) return;
+      list.sort(function (a, b) {
+        return a - b;
+      });
+      var day = Math.floor(index / perDay);
+      var startHour = (index % perDay) * blockHours;
+      var late = target === null ? null : list.length - withinTarget(list, target);
+      var block = {
+        rank: null,
+        day: day,
+        dayName: DAYS[day],
+        startHour: startHour,
+        endHour: startHour + blockHours,
+        leads: leads,
+        answered: list.length,
+        never: never,
+        neverShare: never / leads,
+        median: list.length > 0 ? medianOf(list) : null,
+        late: late,
+        missed: late === null ? null : late + never,
+        missedShare: late === null ? null : (late + never) / leads,
+      };
+      if (leads >= minLeads) ranked.push(block);
+      else {
+        thin.push(block);
+        thinLeads += leads;
+        thinNever += never;
+      }
+    });
+    // A block where nobody was answered has no median. It waits longest of all.
+    function wait(block) {
+      return block.median === null ? Infinity : block.median;
+    }
+    ranked.sort(function (a, b) {
+      if (target !== null && a.missedShare !== b.missedShare) return b.missedShare - a.missedShare;
+      if (a.neverShare !== b.neverShare) return b.neverShare - a.neverShare;
+      if (wait(a) !== wait(b)) return wait(a) > wait(b) ? -1 : 1;
+      if (a.leads !== b.leads) return b.leads - a.leads;
+      return a.day !== b.day ? a.day - b.day : a.startHour - b.startHour;
+    });
+    ranked.forEach(function (block, index) {
+      block.rank = index + 1;
+    });
+    return {
+      ok: true,
+      blockHours: blockHours,
+      minLeads: minLeads,
+      target: target,
+      dayFirst: dayFirst,
+      placed: placed,
+      neverPlaced: neverPlaced,
+      badDates: badDates,
+      skipped: skipped,
+      total: ranked.length,
+      ranked: ranked.slice(0, limit),
+      rest: Math.max(0, ranked.length - limit),
+      thin: thin,
+      thinLeads: thinLeads,
+      thinNever: thinNever,
+    };
+  }
+
   // Counts leads by the day and hour they were created, and works out how
   // much calendar the file covers from the earliest and latest dates in it.
   // Every lead with a readable date counts, answered or not. `occurrences`
@@ -1428,6 +1582,37 @@
     return rows;
   }
 
+  // The blocks from coverageGaps(), one row for each block that had a lead:
+  // the ranked blocks in rank order, then the blocks under the minimum lead
+  // count with a blank rank, in the order of the week. Every row has its lead
+  // count. Hours run from 0 to 24. A block where nobody was answered has a
+  // blank median. With a target there are two more columns at the end.
+  function gapExport(gaps) {
+    var shares = !!(gaps && gaps.ok && isNumber(gaps.target));
+    var rows = [
+      ["Rank", "Day", "Start hour", "End hour", "Leads", "Answered", "Never answered", "Never answered (%)", "Median wait (minutes)"].concat(
+        shares ? ["Missed target", "Missed target (%)"] : [],
+      ),
+    ];
+    if (!gaps || !gaps.ok) return rows;
+    gaps.ranked.concat(gaps.thin).forEach(function (block) {
+      var row = [
+        block.rank === null ? "" : block.rank,
+        block.dayName,
+        block.startHour,
+        block.endHour,
+        block.leads,
+        block.answered,
+        block.never,
+        rounded(block.neverShare * 100, 1),
+        block.median === null ? "" : rounded(block.median, 2),
+      ];
+      if (shares) row.push(block.missed, rounded(block.missedShare * 100, 1));
+      rows.push(row);
+    });
+    return rows;
+  }
+
   // The weeks from weeklyTrend().
   function trendExport(trend) {
     var rows = [["Week starting (Monday)", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]];
@@ -1470,6 +1655,10 @@
     weeklyTrend: weeklyTrend,
     trendExport: trendExport,
     gridExport: gridExport,
+    coverageGaps: coverageGaps,
+    gapExport: gapExport,
+    GAP_BLOCKS: GAP_BLOCKS,
+    MAX_GAPS_SHOWN: MAX_GAPS_SHOWN,
     timeZones: timeZones,
     readOffset: readOffset,
     offsetLabel: offsetLabel,
