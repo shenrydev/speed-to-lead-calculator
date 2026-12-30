@@ -1,7 +1,8 @@
 // Builds the Markdown summary that the "Copy summary as Markdown" buttons put
 // on the clipboard. Pure text in, pure text out: no DOM and no network.
 // Every value is escaped, so text from a lead file cannot add Markdown or
-// HTML, cannot break a table, and a bare web address does not become a link.
+// HTML, cannot break a table, and a bare web or email address does not become
+// a link.
 (function (root) {
   "use strict";
 
@@ -33,7 +34,13 @@
       .replace(/\b(https?|ftp|mailto):/gi, "$1\\:")
       .replace(/\bwww\./gi, function (match) {
         return match.slice(0, 3) + "\\.";
-      });
+      })
+      // A renderer finds a bare email address after it has turned escapes and
+      // entities back into characters, so a backslash or an entity in place
+      // of the "@" would not stop the link. A zero width space after the "@"
+      // does: the address ends before its domain. It is written as an entity
+      // so it can be seen in the Markdown itself.
+      .replace(/@/g, "@&#8203;");
   }
 
   function tableLines(table) {
