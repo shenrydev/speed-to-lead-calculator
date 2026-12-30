@@ -1841,3 +1841,25 @@ test("an old link with no staffing fields keeps the page's own staffing values, 
   assert.equal(used.get("oneTimeCost").value, "5000");
   assert.equal(used.get("currency").value, "EUR");
 });
+
+test("a payback that rounds to one month is written as 1 month", () => {
+  const calc = require("../calc.js");
+  const page = openPage();
+  const input = {};
+  for (const id of ["leadsPerMonth", "conversionRate", "closeRate", "dealValue", "currentMinutes", "targetMinutes", "decay"]) input[id] = Number(page.get(id).value);
+  const gap = calc.calculate(input).monthlyGap;
+  assert.ok(gap > 0);
+  const shown = () => page.get("paybackMonths").textContent;
+  page.type("oneTimeCost", String(Math.round(gap * 1.02)));
+  assert.equal(shown(), "1 month");
+  page.type("oneTimeCost", String(Math.round(gap * 0.98)));
+  assert.equal(shown(), "Under 1 month");
+  page.type("oneTimeCost", String(Math.round(gap * 1.1)));
+  assert.equal(shown(), "1.1 months");
+  page.type("oneTimeCost", String(Math.round(gap * 2)));
+  assert.equal(shown(), "2 months");
+  // The Markdown summary repeats the page.
+  page.type("oneTimeCost", String(Math.round(gap * 1.04)));
+  page.get("copy-markdown").fire("click");
+  assert.match(page.get("copy-markdown-box-text").value, /\*\*Payback:\*\* 1 month\n/);
+});

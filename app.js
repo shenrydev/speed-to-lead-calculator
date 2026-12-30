@@ -172,7 +172,9 @@
           ? "Immediate"
           : months < 1
             ? "Under 1 month"
-            : (Math.round(months * 10) / 10).toString() + " months";
+            : Math.round(months * 10) / 10 === 1
+              ? "1 month"
+              : (Math.round(months * 10) / 10).toString() + " months";
     return result;
   }
 
