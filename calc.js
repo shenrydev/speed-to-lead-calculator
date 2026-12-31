@@ -1439,6 +1439,175 @@
     };
   }
 
+  // Follow-up cadence: what happened after the first response. Each record is
+  // { created, responded, second, third }: the two timestamps the response
+  // time is worked out from, then the date and time of the second and the
+  // third touch, each blank when there was none. With `third` set to false
+  // the third touch is not read at all.
+  //
+  // The leads counted are the ones with a response time: a readable creation
+  // and a first response that is not before it. Of those, `second` got a
+  // second touch, `third` a third, and `oneOnly` got the first response and
+  // nothing more. A gap is the time on the clock from one touch to the next,
+  // nights and days off included, and the medians are of those gaps.
+  //
+  // Nothing is guessed. A lead is left out, and counted, when a touch date
+  // cannot be read (badDates), when a touch is dated before the one it
+  // follows (backwards), or when it has a third touch and no second (gapped).
+  // A lead that was never answered is not counted, and `orphans` says how
+  // many of those have a later touch filled in all the same. `rows` has one
+  // entry for each lead counted, in file order, up to `limit`, with its row
+  // in the file counting the header as row 1.
+  //
+  // This says what happened. It has no view on how many touches is right.
+  function followUpCadence(records, options) {
+    var useThird = !(options && options.third === false);
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : 0;
+    var offset = options ? options.offsetMinutes : null;
+    var list = records || [];
+    var dayFirst;
+    if (options && typeof options.dayFirst === "boolean") dayFirst = options.dayFirst;
+    else {
+      var texts = [];
+      list.forEach(function (record) {
+        texts.push(record.created, record.responded, record.second);
+        if (useThird) texts.push(record.third);
+      });
+      dayFirst = detectDayFirst(texts);
+    }
+    function blank(text) {
+      return typeof text !== "string" || text.trim() === "";
+    }
+    var counts = [0, 0, 0, 0];
+    var gapsSecond = [];
+    var gapsThird = [];
+    var rows = [];
+    var neverAnswered = 0;
+    var orphans = 0;
+    var unusable = 0;
+    var badDates = 0;
+    var backwards = 0;
+    var gapped = 0;
+    list.forEach(function (record, index) {
+      var hasSecond = !blank(record.second);
+      var hasThird = useThird && !blank(record.third);
+      var start = parseStamp(record.created, dayFirst, offset);
+      if (start && blank(record.responded)) {
+        neverAnswered += 1;
+        if (hasSecond || hasThird) orphans += 1;
+        return;
+      }
+      var first = start ? parseStamp(record.responded, dayFirst, offset) : null;
+      if (!first || first.minutes < start.minutes) {
+        unusable += 1;
+        return;
+      }
+      var touches = 1;
+      var gapSecond = null;
+      var gapThird = null;
+      if (!hasSecond && hasThird) {
+        gapped += 1;
+        return;
+      }
+      if (hasSecond) {
+        var second = parseStamp(record.second, dayFirst, offset);
+        if (!second) {
+          badDates += 1;
+          return;
+        }
+        if (second.minutes < first.minutes) {
+          backwards += 1;
+          return;
+        }
+        touches = 2;
+        gapSecond = second.minutes - first.minutes;
+        if (hasThird) {
+          var third = parseStamp(record.third, dayFirst, offset);
+          if (!third) {
+            badDates += 1;
+            return;
+          }
+          if (third.minutes < second.minutes) {
+            backwards += 1;
+            return;
+          }
+          touches = 3;
+          gapThird = third.minutes - second.minutes;
+        }
+      }
+      counts[touches] += 1;
+      if (gapSecond !== null) gapsSecond.push(gapSecond);
+      if (gapThird !== null) gapsThird.push(gapThird);
+      if (rows.length < limit) {
+        var row = { row: index + 2, touches: touches, gapSecond: gapSecond, gapThird: gapThird };
+        if (options && options.grouped) {
+          var name = record.group === undefined || record.group === null ? "" : String(record.group).trim();
+          row.group = name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
+        }
+        rows.push(row);
+      }
+    });
+    var counted = counts[1] + counts[2] + counts[3];
+    var left = { neverAnswered: neverAnswered, orphans: orphans, unusable: unusable, badDates: badDates, backwards: backwards, gapped: gapped };
+    if (counted === 0) {
+      left.ok = false;
+      left.message = "No lead with a response time and readable touch dates was found, so there is no follow-up to count.";
+      return left;
+    }
+    function sorted(values) {
+      return values.slice().sort(function (a, b) {
+        return a - b;
+      });
+    }
+    var every = sorted(gapsSecond.concat(gapsThird));
+    gapsSecond = sorted(gapsSecond);
+    gapsThird = sorted(gapsThird);
+    return {
+      ok: true,
+      thirdUsed: useThird,
+      grouped: !!(options && options.grouped),
+      counted: counted,
+      second: counts[2] + counts[3],
+      third: counts[3],
+      oneOnly: counts[1],
+      twoOnly: counts[2],
+      secondShare: (counts[2] + counts[3]) / counted,
+      thirdShare: counts[3] / counted,
+      oneOnlyShare: counts[1] / counted,
+      medianSecond: gapsSecond.length > 0 ? medianOf(gapsSecond) : null,
+      medianThird: gapsThird.length > 0 ? medianOf(gapsThird) : null,
+      medianGap: every.length > 0 ? medianOf(every) : null,
+      gaps: every.length,
+      neverAnswered: neverAnswered,
+      orphans: orphans,
+      unusable: unusable,
+      badDates: badDates,
+      backwards: backwards,
+      gapped: gapped,
+      dayFirst: dayFirst,
+      rows: rows,
+    };
+  }
+
+  // Looks at the column names for a second and a third touch, such as
+  // "second_touch_at" or "Touch 3 date". Only the names are read, never the
+  // cells. `skip` lists columns already used for something else. Returns the
+  // two places in the list, or -1 where no name fits.
+  var SECOND_NAME = /(^|[^a-z0-9])(second|2nd)([^a-z0-9]|$)|(touch|follow.?up|attempt|contact|call|email)[^a-z0-9]{0,2}2([^0-9]|$)/i;
+  var THIRD_NAME = /(^|[^a-z0-9])(third|3rd)([^a-z0-9]|$)|(touch|follow.?up|attempt|contact|call|email)[^a-z0-9]{0,2}3([^0-9]|$)/i;
+  function guessTouchColumns(headers, skip) {
+    var second = -1;
+    var third = -1;
+    if (!Array.isArray(headers)) return { second: second, third: third };
+    var used = Array.isArray(skip) ? skip : [];
+    headers.forEach(function (header, index) {
+      if (typeof header !== "string" || header.length > 200 || used.indexOf(index) !== -1) return;
+      if (second === -1 && SECOND_NAME.test(header)) second = index;
+      else if (third === -1 && THIRD_NAME.test(header)) third = index;
+    });
+    return { second: second, third: third };
+  }
+
   // Looks at the column names for the one that holds the rep and the one
   // that holds the lead source, so both breakdowns can show without any
   // picking. Only the names are read, never the cells. A name like
@@ -1711,6 +1880,24 @@
     return rows;
   }
 
+  // The leads from followUpCadence(), one row for each lead counted, in file
+  // order. A gap is blank when the lead had no such touch. `columnName` is
+  // the header of the group column, used only when the rows carry groups.
+  function cadenceExport(cadence, columnName) {
+    var grouped = !!(cadence && cadence.ok && cadence.grouped);
+    var name = typeof columnName === "string" && columnName.trim() !== "" ? columnName : "Value";
+    var head = ["Row in file"];
+    if (grouped) head.push(name);
+    var rows = [head.concat(["Touches", "First to second touch (minutes)", "Second to third touch (minutes)"])];
+    if (!cadence || !cadence.ok) return rows;
+    cadence.rows.forEach(function (item) {
+      var row = [item.row];
+      if (grouped) row.push(String(item.group));
+      rows.push(row.concat([item.touches, item.gapSecond === null ? "" : rounded(item.gapSecond, 2), item.gapThird === null ? "" : rounded(item.gapThird, 2)]));
+    });
+    return rows;
+  }
+
   // The buckets from responseBuckets().
   function bucketExport(buckets) {
     var rows = [["Answered in", "Leads", "Share (%)"]];
@@ -1846,6 +2033,9 @@
     groupExport: groupExport,
     groupCross: groupCross,
     crossExport: crossExport,
+    followUpCadence: followUpCadence,
+    cadenceExport: cadenceExport,
+    guessTouchColumns: guessTouchColumns,
     bucketExport: bucketExport,
     staffingExport: staffingExport,
     missedTarget: missedTarget,

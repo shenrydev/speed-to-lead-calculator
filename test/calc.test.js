@@ -2461,3 +2461,146 @@ test("the cross download has every pair, ranked first, and thin pairs with a bla
   assert.equal(crossExport(groupCross([]), "a", "b").length, 1);
   assert.equal(crossExport(null).length, 1);
 });
+
+// Follow-up cadence: the second and the third touch
+
+test("follow-up counts who got a second and a third touch, and the gaps between them", () => {
+  const { followUpCadence } = require("../calc.js");
+  const lead = (responded, second, third) => ({ created: "2026-03-02 09:00", responded, second: second || "", third: third || "" });
+  const records = [
+    lead("2026-03-02 09:10"), // one touch and nothing more
+    lead("2026-03-02 09:20", ""),
+    lead("2026-03-02 10:00", "2026-03-03 10:00"), // a gap of one day
+    lead("2026-03-02 10:00", "2026-03-04 10:00"), // two days
+    lead("2026-03-02 10:00", "2026-03-02 10:30", "2026-03-02 12:30"), // 30 minutes, then 2 hours
+    lead("2026-03-02 10:00", "2026-03-05 10:00", "2026-03-09 10:00"), // 3 days, then 4 days
+    lead(""), // never answered
+  ];
+  const cadence = followUpCadence(records);
+  assert.equal(cadence.ok, true);
+  assert.deepEqual(
+    [cadence.counted, cadence.second, cadence.third, cadence.oneOnly, cadence.twoOnly, cadence.neverAnswered, cadence.gaps],
+    [6, 4, 2, 2, 2, 1, 6],
+  );
+  assert.deepEqual([cadence.secondShare, cadence.thirdShare, cadence.oneOnlyShare], [4 / 6, 2 / 6, 2 / 6]);
+  // First to second: 30, 1440, 2880, 4320. Second to third: 120, 5760. All six together: 30, 120, 1440, 2880, 4320, 5760.
+  assert.deepEqual([cadence.medianSecond, cadence.medianThird, cadence.medianGap], [2160, 2940, 2160]);
+  assert.deepEqual([cadence.badDates, cadence.backwards, cadence.gapped, cadence.orphans, cadence.unusable], [0, 0, 0, 0, 0]);
+  // Rows are only built when asked for, one for each lead counted, in file order.
+  assert.deepEqual(cadence.rows, []);
+  assert.deepEqual(followUpCadence(records, { limit: 100 }).rows, [
+    { row: 2, touches: 1, gapSecond: null, gapThird: null },
+    { row: 3, touches: 1, gapSecond: null, gapThird: null },
+    { row: 4, touches: 2, gapSecond: 1440, gapThird: null },
+    { row: 5, touches: 2, gapSecond: 2880, gapThird: null },
+    { row: 6, touches: 3, gapSecond: 30, gapThird: 120 },
+    { row: 7, touches: 3, gapSecond: 4320, gapThird: 5760 },
+  ]);
+  assert.equal(followUpCadence(records, { limit: 2 }).rows.length, 2);
+  // With the third touch not in use, its column is not read at all.
+  const two = followUpCadence(records, { third: false });
+  assert.deepEqual([two.counted, two.second, two.third, two.oneOnly, two.twoOnly, two.medianThird, two.gaps, two.thirdUsed], [6, 4, 0, 2, 4, null, 4, false]);
+  assert.equal(two.medianGap, 2160);
+});
+
+test("follow-up leaves out and counts what it cannot read, and guesses nothing", () => {
+  const { followUpCadence } = require("../calc.js");
+  const records = [
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-03 09:30", third: "" },
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "tomorrow", third: "" }, // not a date
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-03 09:30", third: "2026-02-30 10:00" }, // no such day
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-02 09:29", third: "" }, // before the first response
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-03 09:30", third: "2026-03-03 09:00" }, // before the second
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "", third: "2026-03-05 09:00" }, // a third with no second
+    { created: "2026-03-02 09:00", responded: "", second: "2026-03-03 09:00", third: "" }, // never answered, with a later touch
+    { created: "2026-03-02 09:00", responded: "  ", second: "", third: "" }, // never answered
+    { created: "not a date", responded: "2026-03-02 09:30", second: "2026-03-03 09:30", third: "" }, // no response time
+    { created: "2026-03-02 09:00", responded: "2026-03-01 09:30", second: "2026-03-03 09:30", third: "" }, // answered before created
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-02 09:30", third: "2026-03-02 09:30" }, // all at once: gaps of 0
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30" }, // the touch cells are missing
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: 5, third: null }, // not text: read as blank
+  ];
+  const cadence = followUpCadence(records, { limit: 50 });
+  assert.deepEqual(
+    [cadence.counted, cadence.second, cadence.third, cadence.oneOnly, cadence.badDates, cadence.backwards, cadence.gapped, cadence.neverAnswered, cadence.orphans, cadence.unusable],
+    [4, 2, 1, 2, 2, 2, 1, 2, 1, 2],
+  );
+  assert.deepEqual(cadence.rows.map((row) => row.row), [2, 12, 13, 14]);
+  assert.deepEqual([cadence.medianSecond, cadence.medianThird, cadence.medianGap], [720, 0, 0]);
+  // The leads counted and the leads left out add up to the leads with a response time.
+  const answered = responseTimes(records).answered;
+  assert.equal(cadence.counted + cadence.badDates + cadence.backwards + cadence.gapped, answered);
+  // Nothing to count: the reasons are still reported.
+  const none = followUpCadence(records.slice(1, 10));
+  assert.equal(none.ok, false);
+  assert.match(none.message, /no follow-up to count/);
+  assert.deepEqual([none.badDates, none.backwards, none.gapped, none.orphans], [2, 2, 1, 1]);
+  assert.equal(followUpCadence([]).ok, false);
+  assert.equal(followUpCadence(null).ok, false);
+  // A date over the length limit is not read, however long it is.
+  const long = followUpCadence([{ created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-03 09:30" + "0".repeat(100000), third: "" }]);
+  assert.deepEqual([long.ok, long.badDates], [false, 1]);
+});
+
+test("follow-up gaps are by the clock, follow the time zone setting, and read day first dates", () => {
+  const { followUpCadence } = require("../calc.js");
+  // Friday afternoon to Monday morning is 2 days and 18 hours on the clock.
+  const weekend = followUpCadence([{ created: "2026-03-06 14:00", responded: "2026-03-06 15:00", second: "2026-03-09 09:00", third: "" }]);
+  assert.equal(weekend.medianSecond, 66 * 60);
+  // A touch written with its own offset lines up once a time zone is picked.
+  const zoned = [{ created: "2026-03-02T09:00:00Z", responded: "2026-03-02T09:30:00Z", second: "2026-03-02T12:30:00+02:00", third: "" }];
+  assert.equal(followUpCadence(zoned, { offsetMinutes: -300 }).medianSecond, 60);
+  // As written, the offset is ignored, the same as for the response time.
+  assert.equal(followUpCadence(zoned).medianSecond, 180);
+  // Day first is settled by the touch columns too when it is not given.
+  const dayFirst = [{ created: "02/03/2026 09:00", responded: "02/03/2026 09:30", second: "13/03/2026 09:30", third: "" }];
+  assert.deepEqual([followUpCadence(dayFirst).dayFirst, followUpCadence(dayFirst).medianSecond], [true, 11 * 1440]);
+  assert.equal(followUpCadence(dayFirst, { dayFirst: false }).ok, false);
+  // Group values ride along for the download, cut and named like everywhere else.
+  const grouped = followUpCadence(
+    [
+      { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "", third: "", group: " Rep A " },
+      { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "", third: "", group: "" },
+      { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "", third: "", group: "y".repeat(90) },
+    ],
+    { grouped: true, limit: 10 },
+  );
+  assert.deepEqual(grouped.rows.map((row) => row.group), ["Rep A", "(blank)", "y".repeat(60) + "..."]);
+});
+
+test("the follow-up download has one row for each lead counted, with blank gaps where there was no touch", () => {
+  const { followUpCadence, cadenceExport } = require("../calc.js");
+  const records = [
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "", third: "", group: "=Rep A" },
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-02 10:00:20", third: "", group: "Rep B" },
+    { created: "2026-03-02 09:00", responded: "", second: "", third: "", group: "Rep B" },
+    { created: "2026-03-02 09:00", responded: "2026-03-02 09:30", second: "2026-03-03 09:30", third: "2026-03-05 09:30", group: "Rep C" },
+  ];
+  assert.deepEqual(cadenceExport(followUpCadence(records, { limit: 10, grouped: true }), "owner"), [
+    ["Row in file", "owner", "Touches", "First to second touch (minutes)", "Second to third touch (minutes)"],
+    [2, "=Rep A", 1, "", ""],
+    [3, "Rep B", 2, 30.33, ""],
+    [5, "Rep C", 3, 1440, 2880],
+  ]);
+  assert.deepEqual(cadenceExport(followUpCadence(records, { limit: 10 }), "owner")[0], ["Row in file", "Touches", "First to second touch (minutes)", "Second to third touch (minutes)"]);
+  assert.equal(cadenceExport(followUpCadence(records, { limit: 10 }))[1].length, 4);
+  assert.equal(cadenceExport(followUpCadence([])).length, 1);
+  assert.equal(cadenceExport(null).length, 1);
+});
+
+test("a second and a third touch column are found by name alone", () => {
+  const { guessTouchColumns } = require("../calc.js");
+  assert.deepEqual(guessTouchColumns(["lead_id", "created_at", "first_response_at", "owner", "second_touch_at", "third_touch_at"]), { second: 4, third: 5 });
+  assert.deepEqual(guessTouchColumns(["Created", "First Touch", "Touch 2 Date", "Touch 3 Date"]), { second: 2, third: 3 });
+  assert.deepEqual(guessTouchColumns(["created", "responded", "2nd contact", "3rd contact"]), { second: 2, third: 3 });
+  assert.deepEqual(guessTouchColumns(["created", "responded", "follow_up_2", "followup3"]), { second: 2, third: 3 });
+  // A year, an id or a count is not a touch.
+  assert.deepEqual(guessTouchColumns(["lead_id", "2026 created", "first_response_at", "touch_23", "seconds_to_respond", "rep2", "q3_score"]), { second: -1, third: -1 });
+  // A column already in use is never picked, and the first name that fits wins.
+  assert.deepEqual(guessTouchColumns(["second_touch", "second_call", "third_touch"], [0]), { second: 1, third: 2 });
+  assert.deepEqual(guessTouchColumns(["third touch"]), { second: -1, third: 0 });
+  // Only text is read, and a very long name is not read at all.
+  assert.deepEqual(guessTouchColumns([null, 2, {}, "second " + "x".repeat(500)]), { second: -1, third: -1 });
+  assert.deepEqual(guessTouchColumns("second"), { second: -1, third: -1 });
+  assert.deepEqual(guessTouchColumns(undefined), { second: -1, third: -1 });
+});
