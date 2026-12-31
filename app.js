@@ -1154,6 +1154,14 @@
       .join("; ");
   }
 
+  // A touch column picked in a list: the place of a header in the file,
+  // written in digits. Anything else is "Not used", which is -1.
+  function touchColumn(id) {
+    var text = String(byId(id).value);
+    var column = /^\d{1,6}$/.test(text) ? Number(text) : -1;
+    return realFile && column < realFile.headers.length ? column : -1;
+  }
+
   // Two timestamps: the page works out each response time itself.
   var eachSeeded = false;
   function readStamps() {
@@ -1233,9 +1241,17 @@
     if (created === responded) return { message: "Pick two different columns for the creation and the first response." };
     var hours = { start: open, end: close, days: days, holidays: holidays.days };
     if (each) hours.daily = daily;
+    // The picked touch columns are read along, only to settle whether the
+    // file writes dates day first, so every date column of one file is read
+    // the same way. A third touch is only used after a second.
+    var second = touchColumn("real-second");
+    var third = second >= 0 ? touchColumn("real-third") : -1;
     var times = window.SpeedToLead.responseTimes(
       realFile.rows.map(function (row) {
-        return { created: cellText(row, created), responded: cellText(row, responded) };
+        var record = { created: cellText(row, created), responded: cellText(row, responded) };
+        if (second >= 0) record.second = cellText(row, second);
+        if (third >= 0) record.third = cellText(row, third);
+        return record;
       }),
       business ? { hours: hours, offsetMinutes: realZone } : { offsetMinutes: realZone },
     );
@@ -1425,14 +1441,8 @@
     byId("real-touches-save").disabled = true;
     byId("real-touches-save-status").textContent = "";
     if (!realFile || !read || !stamps) return;
-    // A column is the place of a header in the file, written in digits. Anything else is "Not used".
-    function columnOf(id) {
-      var text = String(byId(id).value);
-      var column = /^\d{1,6}$/.test(text) ? Number(text) : -1;
-      return column < realFile.headers.length ? column : -1;
-    }
-    var second = columnOf("real-second");
-    var third = columnOf("real-third");
+    var second = touchColumn("real-second");
+    var third = touchColumn("real-third");
     if (second < 0 && third < 0) return;
     box.hidden = false;
     byId("real-touches-wrap").hidden = true;

@@ -2604,3 +2604,35 @@ test("a second and a third touch column are found by name alone", () => {
   assert.deepEqual(guessTouchColumns("second"), { second: -1, third: -1 });
   assert.deepEqual(guessTouchColumns(undefined), { second: -1, third: -1 });
 });
+
+test("a touch column that proves the file is day first settles the date order for every column", () => {
+  const { followUpCadence } = require("../calc.js");
+  // Nothing in the creation or the first response is over 12. Only the second touch on the 15th shows the order.
+  const records = [
+    { created: "05/03/2026 09:00", responded: "05/03/2026 10:00", second: "15/03/2026 10:00", third: "" },
+    { created: "06/03/2026 09:00", responded: "06/03/2026 10:00", second: "07/03/2026 10:00", third: "" },
+  ];
+  const times = responseTimes(records);
+  assert.equal(times.dayFirst, true);
+  assert.deepEqual(times.minutes, [60, 60]);
+  // The cadence is handed that one result, as the page hands it over.
+  const cadence = followUpCadence(records, { dayFirst: times.dayFirst, limit: 10 });
+  assert.equal(cadence.ok, true);
+  assert.deepEqual([cadence.counted, cadence.second, cadence.badDates, cadence.backwards], [2, 2, 0, 0]);
+  assert.deepEqual(cadence.rows.map((row) => row.gapSecond), [10 * 1440, 1440]);
+  // Read month first, the 15th month cannot be read and the other gap runs from June to July.
+  const wrong = followUpCadence(records, { dayFirst: false, limit: 10 });
+  assert.deepEqual([wrong.counted, wrong.badDates, wrong.rows[0].gapSecond], [1, 1, 43200]);
+  // The third touch counts too, and a touch column can also show the file is month first.
+  const third = responseTimes([{ created: "05/03/2026 09:00", responded: "05/03/2026 10:00", second: "06/03/2026 10:00", third: "25/03/2026 10:00" }]);
+  assert.equal(third.dayFirst, true);
+  const month = responseTimes([{ created: "05/03/2026 09:00", responded: "05/03/2026 10:00", second: "05/15/2026 10:00" }]);
+  assert.equal(month.dayFirst, false);
+  // The touch cells are only looked at for the order. They change no response time and no count.
+  const plain = responseTimes(records.map((record) => ({ created: record.created, responded: record.responded })));
+  assert.equal(plain.dayFirst, false);
+  const same = responseTimes(records, { dayFirst: false });
+  assert.deepEqual(Object.assign({}, same), Object.assign({}, plain));
+  // A touch cell that is not text, or not a date, is passed over.
+  for (const second of [undefined, null, 15, {}, "soon", "__proto__", "15/03/2026"]) assert.equal(responseTimes([{ created: "05/03/2026 09:00", responded: "05/03/2026 10:00", second }]).dayFirst, false);
+});

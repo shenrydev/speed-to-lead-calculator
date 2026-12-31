@@ -2793,3 +2793,35 @@ test("a 200,000 row file fills the cross table and the follow-up table quickly, 
   assert.ok(pickMs < 10000, `filling the tables took ${pickMs} ms`);
   assert.ok(saveMs < 10000, `two downloads took ${saveMs} ms`);
 });
+
+test("the page reads every date column of one file in one order, also when only a touch column shows it is day first", () => {
+  const file = [
+    "created_at,first_response_at,second_touch_at,third_touch_at",
+    "05/03/2026 09:00,05/03/2026 10:00,15/03/2026 10:00,",
+    "06/03/2026 09:00,06/03/2026 10:00,07/03/2026 10:00,25/03/2026 10:00",
+    "07/03/2026 09:00,07/03/2026 10:00,,",
+  ].join("\n");
+  const page = openPage();
+  page.load(file);
+  page.pick("real-mode", "stamps");
+  page.pick("real-created", 0);
+  page.pick("real-responded", 1);
+  page.pick("real-second", -1);
+  page.pick("real-third", -1);
+  // With no touch column picked nothing shows the order, so dates are read month first, as before.
+  assert.doesNotMatch(page.get("real-result").textContent, /day first/);
+  page.pick("real-second", 2);
+  page.pick("real-third", 3);
+  assert.match(page.get("real-result").textContent, /Dates were read as day first\./);
+  const note = page.get("real-touches-note").textContent;
+  assert.match(note, /Dates were read as day first\./);
+  assert.doesNotMatch(note, /could not be read|dated before/);
+  assert.deepEqual(tableRows(page, "real-touches-rows"), [
+    ["First response", "3", "100%", "Not a gap"],
+    ["Second touch", "2", "66.7%", "5.5 days"],
+    ["Third touch", "1", "33.3%", "18 days"],
+  ]);
+  // A third touch column is only read after a second, so on its own it settles nothing.
+  page.pick("real-second", -1);
+  assert.doesNotMatch(page.get("real-result").textContent, /day first/);
+});

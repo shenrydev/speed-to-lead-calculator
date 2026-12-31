@@ -696,6 +696,14 @@
   // setting, and business hours are then counted in that zone. `clock` lines
   // up with `minutes` and always holds the plain time on the clock, nights
   // and weekends included, so the two can be set side by side.
+  //
+  // A record may also carry `second` and `third`, the date and time of its
+  // later touches. They are looked at for one thing only: whether the file
+  // writes dates day first. A touch on the 15th settles that for the whole
+  // file, so the creation, the first response and the touches of one file are
+  // all read the same way. Hand the `dayFirst` this returns to
+  // followUpCadence and the other tables. The touch cells change no response
+  // time and no count here.
   function responseTimes(records, options) {
     var hours = options && options.hours ? options.hours : null;
     var offset = options ? options.offsetMinutes : null;
@@ -706,6 +714,8 @@
       var texts = [];
       records.forEach(function (record) {
         texts.push(record.created, record.responded);
+        if (typeof record.second === "string") texts.push(record.second);
+        if (typeof record.third === "string") texts.push(record.third);
       });
       dayFirst = detectDayFirst(texts);
     }
