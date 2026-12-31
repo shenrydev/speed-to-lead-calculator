@@ -2179,3 +2179,161 @@ test("the gap download has every block with a lead, ranked first, and every row 
   assert.deepEqual([all.ranked.length, all.rest], [42, 0]);
   assert.equal(gapExport(all).length, 43);
 });
+
+// Business hours that differ by day of the week
+
+// A slow check to compare against: walks every minute between two dates and
+// counts the ones inside that day's hours. Day 0 of the running clock is a
+// Thursday, so (day + 3) % 7 is the day of the week with Monday as 0.
+function slowBusinessMinutes(fromText, toText, hours) {
+  const { parseStamp } = require("../calc.js");
+  const from = parseStamp(fromText).minutes;
+  const to = parseStamp(toText).minutes;
+  const open = hours.days || [true, true, true, true, true, !hours.weekdaysOnly, !hours.weekdaysOnly];
+  let total = 0;
+  for (let minute = Math.floor(from); minute < to; minute++) {
+    const day = Math.floor(minute / 1440);
+    const weekday = (day + 3) % 7;
+    if (!open[weekday] || (hours.holidays || []).includes(day)) continue;
+    const own = hours.daily ? hours.daily[weekday] : hours;
+    const inDay = minute - day * 1440;
+    if (inDay >= own.start * 60 && inDay < own.end * 60) total += 1;
+  }
+  return total;
+}
+
+const sameEveryDay = (start, end) => [0, 1, 2, 3, 4, 5, 6].map(() => ({ start, end }));
+
+test("each work day can have its own hours", () => {
+  // Monday to Thursday 9 to 5, Friday 9 to 1.
+  const daily = sameEveryDay(9, 17);
+  daily[4] = { start: 9, end: 13 };
+  const hours = { start: 9, end: 17, weekdaysOnly: true, daily };
+  // 2026-03-06 is a Friday. A lead at noon answered Monday at 9:20 waits one Friday hour and 20 Monday minutes.
+  assert.equal(minutesBetween("2026-03-06 12:00", "2026-03-09 09:20", { hours }), 80);
+  // With one window for every day the same lead waits five Friday hours.
+  assert.equal(minutesBetween("2026-03-06 12:00", "2026-03-09 09:20", { hours: { start: 9, end: 17, weekdaysOnly: true } }), 320);
+  // Created after the short Friday ends: the clock starts on Monday.
+  assert.equal(minutesBetween("2026-03-06 14:00", "2026-03-09 09:20", { hours }), 20);
+  // Created and answered after the short Friday ends: no working time at all.
+  assert.equal(minutesBetween("2026-03-06 14:00", "2026-03-06 16:30", { hours }), 0);
+  // A whole week is 4 days of 8 hours and one of 4.
+  assert.equal(minutesBetween("2026-03-02 00:00", "2026-03-09 00:00", { hours }), 4 * 480 + 240);
+  // Ten years is counted in one step and is still exact: 522 weeks is 3,654 days.
+  assert.equal(minutesBetween("2026-03-02 00:00", "2036-03-03 00:00", { hours }), 522 * (4 * 480 + 240));
+  // A late start on one day.
+  const lateMonday = sameEveryDay(9, 17);
+  lateMonday[0] = { start: 12, end: 20 };
+  assert.equal(minutesBetween("2026-03-01 23:00", "2026-03-02 12:45", { hours: { start: 9, end: 17, weekdaysOnly: true, daily: lateMonday } }), 45);
+  assert.equal(minutesBetween("2026-03-02 19:00", "2026-03-03 09:30", { hours: { start: 9, end: 17, weekdaysOnly: true, daily: lateMonday } }), 90);
+});
+
+test("the same hours on every day, written day by day, give exactly the old result", () => {
+  let seed = 20261231;
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const two = (value) => String(value).padStart(2, "0");
+  const stamp = (time) => {
+    const date = new Date(time);
+    return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
+  };
+  const holidays = [20514, 20515, 20520, 20522];
+  const sets = [
+    { start: 9, end: 17, weekdaysOnly: true },
+    { start: 0, end: 24 },
+    { start: 8, end: 20, days: [true, false, true, true, false, true, false] },
+    { start: 9, end: 17, weekdaysOnly: true, holidays },
+    { start: 22, end: 24, days: [false, false, false, false, false, true, true], holidays },
+  ];
+  for (const hours of sets) {
+    const records = [];
+    for (let i = 0; i < 400; i++) {
+      const created = Date.UTC(2026, 1, 20) + Math.floor(next() * 40 * 86400) * 1000;
+      records.push({ created: stamp(created), responded: stamp(created + Math.floor(Math.pow(next(), 3) * 30 * 86400) * 1000) });
+    }
+    const old = responseTimes(records, { hours });
+    const byDay = responseTimes(records, { hours: Object.assign({}, hours, { daily: sameEveryDay(hours.start, hours.end) }) });
+    assert.deepEqual(byDay, old);
+    // With `daily`, the shared start and end are not read at all.
+    const noShared = Object.assign({}, hours, { daily: sameEveryDay(hours.start, hours.end) });
+    delete noShared.start;
+    delete noShared.end;
+    assert.deepEqual(responseTimes(records, { hours: noShared }), old);
+    // An absent or null `daily` is the old behavior.
+    assert.deepEqual(responseTimes(records, { hours: Object.assign({}, hours, { daily: null }) }), old);
+    assert.deepEqual(responseTimes(records, { hours: Object.assign({}, hours, { daily: undefined }) }), old);
+  }
+});
+
+test("business hours by day match a minute by minute count, holidays included", () => {
+  let seed = 4242;
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const two = (value) => String(value).padStart(2, "0");
+  const stamp = (time) => {
+    const date = new Date(time);
+    return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`;
+  };
+  const day = (text) => parseStamp(text + " 00:00").dayNumber;
+  const sets = [
+    { weekdaysOnly: true, daily: [{ start: 9, end: 17 }, { start: 8, end: 18 }, { start: 9, end: 17 }, { start: 10, end: 16 }, { start: 9, end: 13 }, { start: 0, end: 24 }, { start: 0, end: 24 }] },
+    { days: [true, true, true, true, true, true, false], daily: [{ start: 9, end: 17 }, { start: 9, end: 17 }, { start: 9, end: 17 }, { start: 9, end: 17 }, { start: 9, end: 17 }, { start: 10, end: 14 }, null] },
+    { daily: [{ start: 0, end: 24 }, { start: 23, end: 24 }, { start: 0, end: 1 }, { start: 6, end: 7 }, { start: 12, end: 24 }, { start: 0, end: 12 }, { start: 5, end: 22 }] },
+    // A holiday on the short Friday, one on a long Tuesday, and one on a day off.
+    { weekdaysOnly: true, holidays: [day("2026-03-06"), day("2026-03-10"), day("2026-03-14")], daily: [{ start: 9, end: 17 }, { start: 8, end: 18 }, { start: 9, end: 17 }, { start: 10, end: 16 }, { start: 9, end: 13 }, null, null] },
+  ];
+  for (const hours of sets) {
+    for (let i = 0; i < 150; i++) {
+      const created = Date.UTC(2026, 2, 1) + Math.floor(next() * 14 * 1440) * 60000;
+      const from = stamp(created);
+      const to = stamp(created + Math.floor(Math.pow(next(), 2) * 12 * 1440) * 60000);
+      assert.equal(minutesBetween(from, to, { hours }), slowBusinessMinutes(from, to, hours), `${from} to ${to}`);
+    }
+  }
+  // The holiday on the short Friday takes off 4 hours, and the one on the long Tuesday takes off 10.
+  const withHolidays = sets[3];
+  const without = Object.assign({}, withHolidays, { holidays: [] });
+  assert.equal(minutesBetween("2026-03-02 00:00", "2026-03-16 00:00", { hours: without }), 2 * (480 + 600 + 480 + 360 + 240));
+  assert.equal(minutesBetween("2026-03-02 00:00", "2026-03-16 00:00", { hours: withHolidays }), 2 * (480 + 600 + 480 + 360 + 240) - 240 - 600);
+  assert.equal(responseTimes([{ created: "2026-03-02 00:00", responded: "2026-03-16 00:00" }], { hours: withHolidays }).holidays, 2);
+});
+
+test("hours for each day are checked, and a day off is not", () => {
+  const good = sameEveryDay(9, 17);
+  const check = (daily, extra) => responseTimes([], { hours: Object.assign({ start: 9, end: 17, weekdaysOnly: true, daily }, extra) });
+  assert.equal(check(good).ok, true);
+  assert.equal(check("9-17").message, "Hours for each day must be a list of seven days, Monday first.");
+  assert.equal(check(good.slice(0, 6)).message, "Hours for each day must be a list of seven days, Monday first.");
+  const backwards = sameEveryDay(9, 17);
+  backwards[2] = { start: 17, end: 9 };
+  assert.equal(check(backwards).message, "Wednesday: The end of business hours must be after the start.");
+  const empty = sameEveryDay(9, 17);
+  empty[3] = { start: 9, end: 9 };
+  assert.equal(check(empty).message, "Thursday: The end of business hours must be after the start.");
+  const half = sameEveryDay(9, 17);
+  half[0] = { start: 9.5, end: 17 };
+  assert.equal(check(half).message, "Monday: Business hours must be whole hours.");
+  const far = sameEveryDay(9, 17);
+  far[4] = { start: 9, end: 25 };
+  assert.equal(check(far).message, "Friday: Business hours must fall between 0 and 24.");
+  for (const bad of [null, undefined, "9", 9, {}, { start: "9", end: "17" }, { start: NaN, end: 17 }, { start: 9, end: Infinity }, []]) {
+    const list = sameEveryDay(9, 17);
+    list[1] = bad;
+    assert.equal(check(list).message, "Tuesday: Pick a start and an end hour.");
+    assert.equal(minutesBetween("2026-03-02 09:00", "2026-03-02 10:00", { hours: { weekdaysOnly: true, daily: list } }), null);
+  }
+  // The entry of a day off is never read, so anything can sit there.
+  const weekend = sameEveryDay(9, 17);
+  weekend[5] = { start: 99, end: -1 };
+  weekend[6] = "<script>";
+  assert.equal(check(weekend).ok, true);
+  assert.equal(minutesBetween("2026-03-06 16:00", "2026-03-09 09:30", { hours: { weekdaysOnly: true, daily: weekend } }), 90);
+  // Tick Saturday and the same entry is now read and refused.
+  assert.equal(check(weekend, { days: [true, true, true, true, true, true, false], weekdaysOnly: false }).message, "Saturday: Business hours must fall between 0 and 24.");
+  // No work day at all is still refused first.
+  assert.equal(check(good, { days: [false, false, false, false, false, false, false] }).message, "Pick at least one work day.");
+  // Without `daily` the shared hours are still required.
+  assert.equal(responseTimes([], { hours: { weekdaysOnly: true } }).message, "Pick a start and an end hour.");
+  // A crafted list cannot reach a prototype.
+  const crafted = JSON.parse('[{"start":9,"end":17,"__proto__":{"polluted":1}},{"start":9,"end":17},{"start":9,"end":17},{"start":9,"end":17},{"start":9,"end":17},null,null]');
+  assert.equal(check(crafted).ok, true);
+  assert.equal({}.polluted, undefined);
+});

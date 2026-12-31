@@ -497,16 +497,40 @@
   // days are set one of two ways. `days` is a list of seven true or false
   // values, Monday first, one for each day of the week. Without it,
   // `weekdaysOnly` means Monday to Friday, and otherwise every day counts.
+  //
+  // `daily` is optional: a list of seven { start, end } pairs, Monday first,
+  // that gives each work day its own hours. Without it every work day runs
+  // from `start` to `end`, as it always has. With it, `start` and `end` are
+  // not read, and the entry of a day off is not read either.
   // Returns what is wrong, or "".
+  function windowProblem(own) {
+    if (!own || !isNumber(own.start) || !isNumber(own.end)) return "Pick a start and an end hour.";
+    if (Math.floor(own.start) !== own.start || Math.floor(own.end) !== own.end) return "Business hours must be whole hours.";
+    if (own.start < 0 || own.start > 23 || own.end < 1 || own.end > 24) return "Business hours must fall between 0 and 24.";
+    if (own.end <= own.start) return "The end of business hours must be after the start.";
+    return "";
+  }
+
   function hoursProblem(hours) {
-    if (!hours || !isNumber(hours.start) || !isNumber(hours.end)) return "Pick a start and an end hour.";
-    if (Math.floor(hours.start) !== hours.start || Math.floor(hours.end) !== hours.end) return "Business hours must be whole hours.";
-    if (hours.start < 0 || hours.start > 23 || hours.end < 1 || hours.end > 24) return "Business hours must fall between 0 and 24.";
-    if (hours.end <= hours.start) return "The end of business hours must be after the start.";
+    if (!hours) return "Pick a start and an end hour.";
+    var each = hours.daily !== undefined && hours.daily !== null;
+    if (!each) {
+      var shared = windowProblem(hours);
+      if (shared) return shared;
+    }
     if (hours.days !== undefined && hours.days !== null) {
       if (!Array.isArray(hours.days) || hours.days.length !== 7) return "Work days must be a list of seven days, Monday first.";
       for (var i = 0; i < 7; i++) if (typeof hours.days[i] !== "boolean") return "Each work day must be on or off.";
       if (hours.days.indexOf(true) === -1) return "Pick at least one work day.";
+    }
+    if (each) {
+      if (!Array.isArray(hours.daily) || hours.daily.length !== 7) return "Hours for each day must be a list of seven days, Monday first.";
+      var open = workDays(hours);
+      for (var d = 0; d < 7; d++) {
+        if (!open[d]) continue;
+        var wrong = windowProblem(hours.daily[d]);
+        if (wrong) return DAYS[d] + ": " + wrong;
+      }
     }
     if (hours.holidays !== undefined && hours.holidays !== null) {
       if (!Array.isArray(hours.holidays) || hours.holidays.length > MAX_HOLIDAYS) return "Holidays must be a list of up to " + MAX_HOLIDAYS + " days.";
@@ -591,22 +615,46 @@
     return [true, true, true, true, true, !weekdays, !weekdays];
   }
 
+  // Usable business hours, worked out once for a whole file. For each day of
+  // the week, Monday first: the minute of the day the hours open, and how
+  // many minutes they run. A day off runs for 0 minutes. `perWeek` is the
+  // working minutes in a full week. `closed` is the list from closedDays(),
+  // and `lost[n]` is the working minutes taken off by its first n holidays,
+  // which differ when the days have different hours.
+  function hoursPlan(hours) {
+    var open = workDays(hours);
+    var each = Array.isArray(hours.daily);
+    var starts = [];
+    var lengths = [];
+    var perWeek = 0;
+    for (var d = 0; d < 7; d++) {
+      var own = each ? hours.daily[d] : hours;
+      starts.push(open[d] ? own.start * 60 : 0);
+      lengths.push(open[d] ? (own.end - own.start) * 60 : 0);
+      perWeek += lengths[d];
+    }
+    var closed = closedDays(hours, open);
+    var lost = null;
+    if (closed) {
+      lost = [0];
+      for (var h = 0; h < closed.length; h++) lost.push(lost[h] + lengths[(((closed[h] + 3) % 7) + 7) % 7]);
+    }
+    return { starts: starts, lengths: lengths, perWeek: perWeek, closed: closed, lost: lost };
+  }
+
   // Working minutes from the start of the running clock up to `at`. Day 0 of
   // the clock is a Thursday. Whole weeks are counted in one step, so this
-  // takes the same time for a gap of an hour or of ten years. `closed` is the
-  // list from closedDays(): each holiday before `at` takes one work day off
-  // the count, and on a holiday itself nothing counts.
-  function workedUntil(at, hours, open, closed) {
-    if (!open) open = workDays(hours);
-    if (closed === undefined) closed = closedDays(hours, open);
-    var perDay = (hours.end - hours.start) * 60;
+  // takes the same time for a gap of an hour or of ten years. `plan` is from
+  // hoursPlan(): each holiday before `at` takes its own work day off the
+  // count, and on a holiday itself nothing counts.
+  function workedUntil(at, plan) {
     var day = Math.floor(at / 1440);
-    var perWeek = 0;
-    for (var w = 0; w < 7; w++) if (open[w]) perWeek += 1;
     var weeks = Math.floor(day / 7);
-    var days = weeks * perWeek;
-    for (var d = weeks * 7; d < day; d++) if (open[(d + 3) % 7]) days += 1;
-    var today = open[(day + 3) % 7] ? Math.min(Math.max(at - day * 1440 - hours.start * 60, 0), perDay) : 0;
+    var total = weeks * plan.perWeek;
+    for (var d = weeks * 7; d < day; d++) total += plan.lengths[(d + 3) % 7];
+    var weekday = (day + 3) % 7;
+    var today = Math.min(Math.max(at - day * 1440 - plan.starts[weekday], 0), plan.lengths[weekday]);
+    var closed = plan.closed;
     if (closed) {
       // How many holidays fall before today, found by halving the list.
       var low = 0;
@@ -616,10 +664,10 @@
         if (closed[middle] < day) low = middle + 1;
         else high = middle;
       }
-      days -= low;
+      total -= plan.lost[low];
       if (low < closed.length && closed[low] === day) today = 0;
     }
-    return days * perDay + today;
+    return total + today;
   }
 
   // Minutes from one timestamp to a later one. With `hours`, only minutes
@@ -635,7 +683,8 @@
     var end = parseStamp(to, dayFirst, offset);
     if (!start || !end) return null;
     if (end.minutes < start.minutes || !hours) return end.minutes - start.minutes;
-    return workedUntil(end.minutes, hours) - workedUntil(start.minutes, hours);
+    var plan = hoursPlan(hours);
+    return workedUntil(end.minutes, plan) - workedUntil(start.minutes, plan);
   }
 
   // Works out a response time for every lead from two timestamps. Each record
@@ -660,8 +709,8 @@
       });
       dayFirst = detectDayFirst(texts);
     }
-    var open = hours ? workDays(hours) : null;
-    var closed = hours ? closedDays(hours, open) : null;
+    var plan = hours ? hoursPlan(hours) : null;
+    var closed = plan ? plan.closed : null;
     var minutes = [];
     var clock = [];
     var never = [];
@@ -684,7 +733,7 @@
         else if (end.minutes < start.minutes) backwards += 1;
         else {
           plain = end.minutes - start.minutes;
-          value = hours ? workedUntil(end.minutes, hours, open, closed) - workedUntil(start.minutes, hours, open, closed) : plain;
+          value = plan ? workedUntil(end.minutes, plan) - workedUntil(start.minutes, plan) : plain;
           answered += 1;
         }
       }
