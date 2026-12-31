@@ -2337,3 +2337,127 @@ test("hours for each day are checked, and a day off is not", () => {
   assert.equal(check(crafted).ok, true);
   assert.equal({}.polluted, undefined);
 });
+
+// The two group by columns crossed: each rep within each source
+
+const pairLeads = (group, second, minutes, never) =>
+  minutes.map((value) => ({ group, second, minutes: value, never: false })).concat(Array.from({ length: never || 0 }, () => ({ group, second, minutes: NaN, never: true })));
+
+test("the cross table has one row for each pair, ranked slowest median first", () => {
+  const { groupCross } = require("../calc.js");
+  const records = pairLeads("Ana", "Web", [10, 20, 30, 40, 50])
+    .concat(pairLeads("Ana", "Event", [5, 5, 5, 5, 600], 1))
+    .concat(pairLeads("Ben", "Web", [90, 100, 110, 120, 130, 140]))
+    .concat(pairLeads("Ben", "Event", [1, 2]))
+    .concat(pairLeads("Cy", "Web", [], 5));
+  const cross = groupCross(records, { targetMinutes: 30 });
+  assert.equal(cross.ok, true);
+  assert.deepEqual([cross.leads, cross.pairs, cross.total, cross.thinTotal, cross.thinLeads, cross.thinNever, cross.minLeads], [24, 5, 4, 1, 2, 0, 5]);
+  assert.deepEqual(
+    cross.ranked.map((pair) => [pair.rank, pair.first, pair.second, pair.leads, pair.answered, pair.never, pair.median, pair.withinTarget]),
+    [
+      // Nobody was answered, so this pair comes first, as in the breakdowns.
+      [1, "Cy", "Web", 5, 0, 5, null, 0],
+      [2, "Ben", "Web", 6, 6, 0, 115, 0],
+      [3, "Ana", "Web", 5, 5, 0, 30, 3 / 5],
+      // A never answered lead counts in the pair's leads and as a miss.
+      [4, "Ana", "Event", 6, 5, 1, 5, 4 / 6],
+    ],
+  );
+  // The thin pair is counted and listed, and has no rank.
+  assert.deepEqual(cross.thin, [{ rank: null, first: "Ben", second: "Event", leads: 2, answered: 2, never: 0, median: 1.5, withinTarget: 1 }]);
+  // Every lead is in exactly one pair.
+  const all = groupCross(records, { minLeads: 1 });
+  assert.equal(all.ranked.reduce((sum, pair) => sum + pair.leads, 0), 24);
+  assert.equal(all.thinTotal, 0);
+  assert.equal(all.ranked[0].withinTarget, null);
+  // The pairs of one value add up to that value's row in the plain breakdown.
+  const plain = groupBreakdown(records, { targetMinutes: 30 });
+  for (const group of plain.groups) {
+    const mine = all.ranked.filter((pair) => pair.first === group.label);
+    assert.equal(mine.reduce((sum, pair) => sum + pair.leads, 0), group.leads);
+    assert.equal(mine.reduce((sum, pair) => sum + pair.never, 0), group.never);
+  }
+});
+
+test("the minimum leads setting decides what is ranked, and a bad one ranks nothing", () => {
+  const { groupCross } = require("../calc.js");
+  const records = pairLeads("A", "x", [1, 2, 3]).concat(pairLeads("A", "y", [9])).concat(pairLeads("B", "x", [4, 5], 2));
+  assert.deepEqual([groupCross(records).total, groupCross(records).thinTotal], [0, 3]);
+  assert.deepEqual(groupCross(records).ranked, []);
+  assert.deepEqual([groupCross(records, { minLeads: 3 }).total, groupCross(records, { minLeads: 3 }).thinLeads], [2, 1]);
+  assert.deepEqual([groupCross(records, { minLeads: 4 }).total, groupCross(records, { minLeads: 4 }).thinNever], [1, 0]);
+  assert.equal(groupCross(records, { minLeads: 200000 }).total, 0);
+  for (const bad of [0, -1, 2.5, NaN, Infinity, "5", null, 200001, [5], {}]) {
+    const result = groupCross(records, { minLeads: bad });
+    assert.equal(result.ok, false, `${String(bad)} was used`);
+    assert.equal(result.message, "The fewest leads a pair needs must be a whole number from 1 to 200000.");
+    assert.equal(result.ranked, undefined);
+  }
+  // Ties: the same median goes to the pair with more leads, then A to Z.
+  const tied = pairLeads("b", "z", [10, 10]).concat(pairLeads("a", "z", [10, 10])).concat(pairLeads("c", "z", [10, 10, 10])).concat(pairLeads("a", "y", [10, 10]));
+  assert.deepEqual(groupCross(tied, { minLeads: 1 }).ranked.map((pair) => pair.first + pair.second), ["cz", "ay", "az", "bz"]);
+  // Thin pairs are listed A to Z, not by speed, so the order says nothing about them.
+  assert.deepEqual(groupCross(pairLeads("b", "z", [1]).concat(pairLeads("B", "a", [900])).concat(pairLeads("a", "z", [50]))).thin.map((pair) => pair.first + pair.second), ["az", "Ba", "bz"]);
+  // The limit caps the rows, never the counts.
+  const many = [];
+  for (let i = 0; i < 60; i++) many.push(...pairLeads("rep " + (i % 6), "source " + i, [i + 1, i + 2]));
+  const shown = groupCross(many, { minLeads: 2 });
+  assert.deepEqual([shown.total, shown.ranked.length, shown.pairs], [60, 20, 60]);
+  assert.equal(groupCross(many, { minLeads: 2, limit: 1000 }).ranked.length, 60);
+  assert.deepEqual([groupCross(many, { minLeads: 3 }).thinTotal, groupCross(many, { minLeads: 3 }).thin.length, groupCross(many, { minLeads: 3 }).thinLeads], [60, 20, 120]);
+});
+
+test("the cross table treats values the way the breakdowns do, and hostile values are only labels", () => {
+  const { groupCross } = require("../calc.js");
+  const records = pairLeads(" Web Form ", "REP A", [10])
+    .concat(pairLeads("web form", "Rep a ", [20]))
+    .concat(pairLeads("", null, [30]))
+    .concat(pairLeads(undefined, "  ", [40]))
+    .concat(pairLeads("__proto__", "constructor", [50]))
+    .concat(pairLeads("constructor", "__proto__", [60]))
+    .concat(pairLeads("toString", "hasOwnProperty", [70]))
+    .concat(pairLeads("x".repeat(100), "<img src=x onerror=alert(1)>", [80]))
+    // Not a response time and not marked never answered: left out and counted.
+    .concat([{ group: "a", second: "b", minutes: NaN }, { group: "a", second: "b", minutes: -5 }, { group: "a", second: "b", minutes: "12" }]);
+  const cross = groupCross(records, { minLeads: 1, targetMinutes: 30 });
+  assert.equal(cross.skipped, 3);
+  assert.equal(cross.pairs, 6);
+  const byName = Object.fromEntries(cross.ranked.map((pair) => [pair.first + " / " + pair.second, pair]));
+  // Capital letters and outer spaces do not make a new pair, and the first spelling seen is the label.
+  assert.deepEqual([byName["Web Form / REP A"].leads, byName["Web Form / REP A"].median], [2, 15]);
+  assert.deepEqual([byName["(blank) / (blank)"].leads, byName["(blank) / (blank)"].median], [2, 35]);
+  assert.equal(byName["__proto__ / constructor"].leads, 1);
+  assert.equal(byName["constructor / __proto__"].leads, 1);
+  assert.equal(byName["toString / hasOwnProperty"].leads, 1);
+  assert.equal(byName["x".repeat(60) + "... / <img src=x onerror=alert(1)>"].leads, 1);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.leads, undefined);
+  // Times are held to the same floor and ceiling as everywhere else.
+  const edges = groupCross(pairLeads("a", "b", [0, 0.2, 1e12]), { minLeads: 1 });
+  assert.equal(edges.ranked[0].median, 1);
+  // Nothing to split.
+  assert.equal(groupCross([]).ok, false);
+  assert.equal(groupCross(null).ok, false);
+  assert.deepEqual([groupCross([{ group: "a", second: "b", minutes: NaN }]).ok, groupCross([{ group: "a", second: "b", minutes: NaN }]).skipped], [false, 1]);
+});
+
+test("the cross download has every pair, ranked first, and thin pairs with a blank rank", () => {
+  const { groupCross, crossExport } = require("../calc.js");
+  const records = pairLeads("Ana", "Web", [10, 20, 30, 40, 50.555]).concat(pairLeads("=Ben", "+Event", [1, 2])).concat(pairLeads("Cy", "Web", [], 5));
+  const rows = crossExport(groupCross(records, { targetMinutes: 30 }), "owner", "source");
+  assert.deepEqual(rows, [
+    ["Rank", "owner", "source", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"],
+    [1, "Cy", "Web", 5, 0, 5, "", 0],
+    [2, "Ana", "Web", 5, 5, 0, 30, 60],
+    ["", "=Ben", "+Event", 2, 2, 0, 1.5, 100],
+  ]);
+  // The CSV writer makes the formula-like names safe.
+  const back = parse(serialize(rows));
+  assert.deepEqual(back.rows[2].slice(0, 3), ["", "'=Ben", "'+Event"]);
+  // No target: the last column is blank. Blank or missing headers get the page's own words.
+  assert.deepEqual(crossExport(groupCross(records, { minLeads: 1 }), " ", undefined)[0].slice(1, 3), ["Value", "Second value"]);
+  assert.equal(crossExport(groupCross(records, { minLeads: 1 }), "a", "b")[1][7], "");
+  assert.equal(crossExport(groupCross([]), "a", "b").length, 1);
+  assert.equal(crossExport(null).length, 1);
+});

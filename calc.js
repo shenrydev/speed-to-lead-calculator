@@ -1318,6 +1318,127 @@
     };
   }
 
+  // The two group by columns crossed: one row for each pair of values, such
+  // as each rep within each source. Each record is { group, second, minutes,
+  // never }. Values are trimmed, compared and cut the same way as in
+  // groupBreakdown(), and the same leads are counted, so the pairs add up to
+  // the leads in either breakdown. Each pair has its leads, answered, never
+  // answered, median and, with a target, the share of all its leads answered
+  // within it.
+  //
+  // Only pairs with at least `minLeads` leads are ranked, slowest median
+  // first, with a pair where nobody was answered at the top, the same order
+  // as the breakdowns. A pair under the minimum is not ranked, so one slow
+  // lead does not top the list, and it is not dropped either: `thin` holds
+  // those pairs, A to Z, and `thinLeads` and `thinNever` add them up.
+  // `limit` caps the rows in `ranked` and in `thin`. `total` and `thinTotal`
+  // are always the full counts.
+  var MIN_PAIR_LEADS = 5;
+  function groupCross(records, options) {
+    var minLeads = options && options.minLeads !== undefined ? options.minLeads : MIN_PAIR_LEADS;
+    if (!isNumber(minLeads) || minLeads < 1 || minLeads > MAX_GAP_MIN_LEADS || Math.floor(minLeads) !== minLeads)
+      return { ok: false, message: "The fewest leads a pair needs must be a whole number from 1 to " + MAX_GAP_MIN_LEADS + "." };
+    var target = options && isNumber(options.targetMinutes) ? options.targetMinutes : null;
+    var limit = options && isNumber(options.limit) && options.limit >= 1 ? Math.floor(options.limit) : MAX_GROUPS_SHOWN;
+    function nameOf(value) {
+      return value === undefined || value === null ? "" : String(value).trim();
+    }
+    function labelOf(name) {
+      return name === "" ? BLANK_GROUP : name.length > MAX_GROUP_LABEL ? name.slice(0, MAX_GROUP_LABEL) + "..." : name;
+    }
+    // No prototype at either level, so a value like "constructor" is only ever a plain key.
+    var found = Object.create(null);
+    var pairs = [];
+    var counted = 0;
+    var skipped = 0;
+    (records || []).forEach(function (record) {
+      var usable = isNumber(record.minutes) && record.minutes >= 0;
+      if (!usable && !record.never) {
+        skipped += 1;
+        return;
+      }
+      counted += 1;
+      var first = nameOf(record.group);
+      var second = nameOf(record.second);
+      var inner = found[first.toLowerCase()];
+      if (!inner) inner = found[first.toLowerCase()] = Object.create(null);
+      var pair = inner[second.toLowerCase()];
+      if (!pair) {
+        pair = inner[second.toLowerCase()] = { first: labelOf(first), second: labelOf(second), leads: 0, never: 0, within: 0, times: [] };
+        pairs.push(pair);
+      }
+      pair.leads += 1;
+      if (!usable) {
+        pair.never += 1;
+        return;
+      }
+      var minutes = Math.min(Math.max(record.minutes, MIN_MINUTES), MAX_MINUTES);
+      pair.times.push(minutes);
+      if (target !== null && minutes <= target) pair.within += 1;
+    });
+    if (pairs.length === 0) return { ok: false, skipped: skipped, message: "No leads with a usable response time were found to split." };
+    function byName(a, b) {
+      var one = a.first.toLowerCase();
+      var two = b.first.toLowerCase();
+      if (one !== two) return one < two ? -1 : 1;
+      one = a.second.toLowerCase();
+      two = b.second.toLowerCase();
+      return one < two ? -1 : one > two ? 1 : 0;
+    }
+    var ranked = [];
+    var thin = [];
+    var thinLeads = 0;
+    var thinNever = 0;
+    pairs.forEach(function (pair) {
+      pair.times.sort(function (a, b) {
+        return a - b;
+      });
+      var row = {
+        rank: null,
+        first: pair.first,
+        second: pair.second,
+        leads: pair.leads,
+        answered: pair.times.length,
+        never: pair.never,
+        median: pair.times.length > 0 ? medianOf(pair.times) : null,
+        withinTarget: target === null ? null : pair.within / pair.leads,
+      };
+      if (pair.leads >= minLeads) ranked.push(row);
+      else {
+        thin.push(row);
+        thinLeads += pair.leads;
+        thinNever += pair.never;
+      }
+    });
+    ranked.sort(function (a, b) {
+      if (a.median !== b.median) {
+        if (a.median === null) return -1;
+        if (b.median === null) return 1;
+        return b.median - a.median;
+      }
+      if (a.leads !== b.leads) return b.leads - a.leads;
+      return byName(a, b);
+    });
+    ranked.forEach(function (row, index) {
+      row.rank = index + 1;
+    });
+    thin.sort(byName);
+    return {
+      ok: true,
+      minLeads: minLeads,
+      target: target,
+      leads: counted,
+      pairs: pairs.length,
+      total: ranked.length,
+      ranked: ranked.slice(0, limit),
+      thinTotal: thin.length,
+      thin: thin.slice(0, limit),
+      thinLeads: thinLeads,
+      thinNever: thinNever,
+      skipped: skipped,
+    };
+  }
+
   // Looks at the column names for the one that holds the rep and the one
   // that holds the lead source, so both breakdowns can show without any
   // picking. Only the names are read, never the cells. A name like
@@ -1564,6 +1685,32 @@
     return rows;
   }
 
+  // The pairs from groupCross(): the ranked pairs in rank order, then the
+  // pairs under the minimum lead count with a blank rank. `firstName` and
+  // `secondName` are the headers of the two columns the leads were grouped by.
+  function crossExport(cross, firstName, secondName) {
+    function nameOf(text, spare) {
+      return typeof text === "string" && text.trim() !== "" ? text : spare;
+    }
+    var rows = [
+      ["Rank", nameOf(firstName, "Value"), nameOf(secondName, "Second value"), "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"],
+    ];
+    if (!cross || !cross.ok) return rows;
+    cross.ranked.concat(cross.thin).forEach(function (pair) {
+      rows.push([
+        pair.rank === null ? "" : pair.rank,
+        String(pair.first),
+        String(pair.second),
+        pair.leads,
+        pair.answered,
+        pair.never,
+        pair.median === null ? "" : rounded(pair.median, 2),
+        pair.withinTarget === null ? "" : rounded(pair.withinTarget * 100, 1),
+      ]);
+    });
+    return rows;
+  }
+
   // The buckets from responseBuckets().
   function bucketExport(buckets) {
     var rows = [["Answered in", "Leads", "Share (%)"]];
@@ -1697,6 +1844,8 @@
     responseStats: responseStats,
     responseBuckets: responseBuckets,
     groupExport: groupExport,
+    groupCross: groupCross,
+    crossExport: crossExport,
     bucketExport: bucketExport,
     staffingExport: staffingExport,
     missedTarget: missedTarget,
