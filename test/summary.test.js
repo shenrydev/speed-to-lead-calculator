@@ -223,3 +223,11 @@ test("a bare email address does not become a mailto link, and an at sign before 
   assert.equal(text.match(/@<!-- -->/g).length, 3);
   assert.ok(text.includes("| amy@<!-- -->evil.example | 3 |"));
 });
+
+test("an @ before a letter or a digit of any script, not only an unaccented one, cannot become a mention in the Markdown", () => {
+  assert.equal(escapeMarkdown("ask @\u00e9mile about it"), "ask @<!-- -->\u00e9mile about it");
+  assert.equal(escapeMarkdown("@\u03a9mega and odette@\u00e9cole.example"), "@<!-- -->\u03a9mega and odette@<!-- -->\u00e9cole.example");
+  assert.equal(escapeMarkdown("cc @\u043e\u043b\u044c\u0433\u0430 and @\u0663abc"), "cc @<!-- -->\u043e\u043b\u044c\u0433\u0430 and @<!-- -->\u0663abc");
+  // An @ before a space or a mark is still left as it is.
+  assert.equal(escapeMarkdown("5 @ 10, @"), "5 @ 10, @");
+});

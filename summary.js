@@ -41,7 +41,7 @@
       // HTML comment does: it shows nothing and splits the text in two. It is
       // the page's own fixed text, added after every "<" and ">" from the
       // value has been turned into an entity.
-      .replace(/@(?=[A-Za-z0-9])/g, "@<!-- -->");
+      .replace(/@(?=[\p{L}\p{N}])/gu, "@<!-- -->");
   }
 
   function tableLines(table) {
