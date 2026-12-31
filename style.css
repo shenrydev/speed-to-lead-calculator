@@ -781,6 +781,33 @@ details + details,
   margin-top: 1.5rem;
 }
 
+/* Each rep within each source, and the follow-up after the first response.
+   Both scroll sideways inside their own box on a narrow screen. */
+#real-cross,
+#real-touches {
+  margin-top: 1.5rem;
+}
+
+#real-cross-table {
+  min-width: 36rem;
+}
+
+/* A start and end pair that is switched off stays off on a wide screen too,
+   where a pair is laid out as a grid. */
+.pair[hidden] {
+  display: none;
+}
+
+#real-cross-table th:first-child,
+#real-touches-table th:first-child {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+#real-cross-table td {
+  overflow-wrap: anywhere;
+}
+
 /* The coverage gap table has seven columns. It keeps its width and scrolls
    sideways inside its box, and a rank stays on one line. */
 #real-gaps-table {

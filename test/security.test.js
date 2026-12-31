@@ -814,19 +814,21 @@ test("every download goes through the safe CSV writer and one save function", ()
   assert.equal([...app.matchAll(/\.download = /g)].length, 1);
   assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
   assert.match(app, /revokeObjectURL\(url\)/);
-  // The eight calls, each with a fixed file name.
+  // The ten calls, each with a fixed file name.
   const saves = [...app.matchAll(/saveCsv\((?!rows, fileName)[^\n]*?, "([^"]+)", "[a-z-]+"\);/g)].map((m) => m[1]);
   assert.deepEqual(saves, [
     "response-time-buckets.csv",
     "response-time-by-group.csv",
     "response-time-by-second-group.csv",
+    "response-time-by-both-groups.csv",
+    "follow-up-touches.csv",
     "staffing-by-hour.csv",
     "leads-that-missed-target.csv",
     "response-time-by-day-and-hour.csv",
     "coverage-gaps.csv",
     "response-time-by-week.csv",
   ]);
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 9);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 11);
   assert.doesNotMatch(app, /data:text|encodeURIComponent/);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|showSaveFilePicker/, `${name} opens a window or talks to one`);
 });
@@ -2220,4 +2222,574 @@ test("a shared link is the same as before: it carries none of the new settings",
   assert.match(app, /var shared = fields\.concat\(\["oneTimeCost", "monthlyCost", "goal", "staffHours", "handleMinutes", "staffShare"\]\);/);
   const link = app.slice(app.indexOf("function scenarioLink()"), app.indexOf("function readHash()"));
   assert.doesNotMatch(link, /real-|gap/);
+});
+
+// Hours for each day of the week, each rep within each source, and follow-up touches
+
+const tableRows = (page, id) => page.get(id).children.map((row) => row.children.map((cell) => cell.textContent));
+
+test("the page has a start and an end for each day of the week, and a fixed choice that turns them on", () => {
+  const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  names.forEach((name, index) => {
+    assert.ok(html.includes(`<label for="real-open-${index}">${name} start</label>`));
+    assert.ok(html.includes(`<label for="real-close-${index}">${name} end</label>`));
+    assert.match(html, new RegExp(`<div class="pair" id="real-each-${index}">`));
+  });
+  const choice = html.match(/<select id="real-hours-each"[^>]*>([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual([...choice.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]), ["same", "each"]);
+  // The script fills each list with the same fixed hours and adds no other choice.
+  const page = openPage();
+  for (let day = 0; day < 7; day++) {
+    assert.deepEqual(page.get("real-open-" + day).children.map((option) => option.value), page.get("real-open").children.map((option) => option.value));
+    assert.equal(page.get("real-open-" + day).children.length, 24);
+    assert.equal(page.get("real-close-" + day).children.length, 24);
+    assert.deepEqual([page.get("real-open-" + day).value, page.get("real-close-" + day).value], ["9", "17"]);
+  }
+  assert.equal(page.get("real-hours-each").children.length, 0);
+  // On a wide screen a pair is laid out as a grid, which would show a pair that is switched off. This rule keeps it hidden.
+  assert.match(read("style.css"), /\.pair\[hidden\]\s*\{\s*display: none;\s*\}/);
+});
+
+test("with the default choice, and with each day set to the same hours, business hours give the figures they always did", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  const before = {
+    result: page.get("real-result").textContent,
+    help: page.get("real-hours-help").textContent,
+    clock: tableRows(page, "real-clock-rows"),
+    note: page.get("real-clock-note").textContent,
+    missed: page.get("real-missed-count").textContent,
+    weeks: tableRows(page, "real-trend-rows"),
+    owners: tableRows(page, "real-groups-rows"),
+  };
+  // The figures the README has carried since business hours were added.
+  assert.deepEqual(before.clock[0], ["Median", "29 min", "47 min"]);
+  assert.deepEqual(before.clock[1], ["Average", "40 min", "8.6 hr"]);
+  assert.match(before.help, /^Only time from 9 am to 5 pm, Monday to Friday, counts\./);
+  assert.equal(page.get("real-hours-same").hidden, false);
+  assert.equal(page.get("real-hours-each-fields").hidden, true);
+  const now = () => ({
+    result: page.get("real-result").textContent,
+    help: page.get("real-hours-help").textContent,
+    clock: tableRows(page, "real-clock-rows"),
+    note: page.get("real-clock-note").textContent,
+    missed: page.get("real-missed-count").textContent,
+    weeks: tableRows(page, "real-trend-rows"),
+    owners: tableRows(page, "real-groups-rows"),
+  });
+  // Turning the choice on changes nothing until a day is changed: every word and figure is the same.
+  page.pick("real-hours-each", "each");
+  assert.equal(page.get("real-hours-same").hidden, true);
+  assert.equal(page.get("real-hours-each-fields").hidden, false);
+  assert.deepEqual(now(), before);
+  // Days off have no row to fill in.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((day) => page.get("real-each-" + day).hidden), [false, false, false, false, false, true, true]);
+  // A choice that is not on the list means the same hours on every day.
+  page.pick("real-close-4", "13");
+  assert.notDeepEqual(now(), before);
+  for (const bad of ["<script>", "EACH", "each ", "", "1", "true"]) {
+    page.pick("real-hours-each", bad);
+    assert.deepEqual(now(), before, `${bad} turned hours by day on`);
+    assert.equal(page.get("real-hours-each-fields").hidden, true);
+  }
+  // With every hour counted the choice does nothing.
+  page.pick("real-hours-each", "each");
+  page.pick("real-hours", "all");
+  assert.equal(page.get("real-hours-fields").hidden, true);
+  assert.match(page.get("real-result").textContent, /Median 47 min/);
+  assertOnlyPlainText(page);
+});
+
+test("a short Friday and a Saturday morning change business hours time, and the page says which hours it counted", () => {
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.pick("real-hours", "business");
+  // The seven pairs start at the shared hours the first time the choice is made.
+  page.pick("real-open", "8");
+  page.pick("real-close", "18");
+  const shared = tableRows(page, "real-clock-rows");
+  page.pick("real-hours-each", "each");
+  assert.deepEqual(tableRows(page, "real-clock-rows"), shared);
+  for (let day = 0; day < 7; day++) assert.deepEqual([page.get("real-open-" + day).value, page.get("real-close-" + day).value], ["8", "18"]);
+  assert.match(page.get("real-hours-help").textContent, /^Only time from 8 am to 6 pm, Monday to Friday, counts\./);
+  for (let day = 0; day < 7; day++) {
+    page.get("real-open-" + day).value = "9";
+    page.get("real-close-" + day).value = "17";
+  }
+  page.pick("real-close-4", "13");
+  assert.match(page.get("real-hours-help").textContent, /^Only time from 9 am to 5 pm on Monday to Thursday; 9 am to 1 pm on Friday, counts\./);
+  assert.deepEqual(tableRows(page, "real-clock-rows"), [
+    ["Median", "28 min", "47 min"],
+    ["Average", "39 min", "8.6 hr"],
+    ["Slowest tenth start at", "1.5 hr", "1.3 days"],
+    ["Answered within 5 min", "11.7%", "3.6%"],
+  ]);
+  assert.match(page.get("real-clock-note").textContent, /Business hours counts only 9 am to 5 pm on Monday to Thursday; 9 am to 1 pm on Friday\./);
+  // Going back to shared hours and on again keeps the days as they were set.
+  page.pick("real-hours-each", "same");
+  assert.deepEqual(tableRows(page, "real-clock-rows"), shared);
+  page.pick("real-hours-each", "each");
+  assert.equal(page.get("real-close-4").value, "13");
+  assert.deepEqual(tableRows(page, "real-clock-rows")[0], ["Median", "28 min", "47 min"]);
+  // Saturday as a short sixth day.
+  for (let day = 0; day < 7; day++) page.get("real-day-" + day).checked = day < 6;
+  page.pick("real-days", "custom");
+  assert.equal(page.get("real-each-5").hidden, false);
+  assert.equal(page.get("real-each-6").hidden, true);
+  page.pick("real-open-5", "10");
+  page.pick("real-close-5", "14");
+  assert.match(page.get("real-hours-help").textContent, /9 am to 5 pm on Monday to Thursday; 9 am to 1 pm on Friday; 10 am to 2 pm on Saturday, counts/);
+  assert.deepEqual(tableRows(page, "real-clock-rows")[0], ["Median", "29 min", "47 min"]);
+  // The Markdown summary says which hours were counted.
+  page.get("real-markdown").fire("click");
+  assert.ok(page.get("real-markdown-box-text").value.includes("- **Time counted:** business hours, 9 am to 5 pm on Monday to Thursday; 9 am to 1 pm on Friday; 10 am to 2 pm on Saturday\n"));
+  // A holiday on the short Friday is still a whole day off.
+  page.pick("real-holidays", "2026-03-06");
+  assert.match(page.get("real-hours-help").textContent, /10 am to 2 pm on Saturday, skipping 1 holiday, counts/);
+  page.pick("real-holidays", "");
+  // An end at or before the start names the day and shows no figures.
+  page.pick("real-close-5", "10");
+  assert.equal(page.get("real-result").textContent, "Saturday: The end of business hours must be after the start.");
+  assert.equal(page.get("real-apply").disabled, true);
+  assert.equal(page.get("real-clock").hidden, true);
+  // An hour that is not on the list is refused the same way, and is never shown as typed in an attribute.
+  page.pick("real-close-5", "14");
+  for (const bad of ["99", "-1", "9.5", "<script>", "", "1e1x"]) {
+    page.pick("real-open-2", bad);
+    assert.match(page.get("real-result").textContent, /^Wednesday: (Pick a start and an end hour|Business hours must)/, `${bad} was used`);
+    assert.equal(page.get("real-apply").disabled, true);
+  }
+  page.pick("real-open-2", "9");
+  assert.equal(page.get("real-apply").disabled, false);
+  // The hidden shared hours are not read while each day has its own.
+  page.pick("real-open", "99");
+  assert.equal(page.get("real-apply").disabled, false);
+  assert.deepEqual(tableRows(page, "real-clock-rows")[0], ["Median", "29 min", "47 min"]);
+  assertOnlyPlainText(page);
+});
+
+test("a shared link is the same as before, and an old link still fills the form with the same figures", () => {
+  const app = read("app.js");
+  const link = app.slice(app.indexOf("function scenarioLink()"), app.indexOf("function readHash()"));
+  assert.doesNotMatch(link, /real-|cross|touch|each|daily/);
+  const reader = app.slice(app.indexOf("function readHash()"), app.indexOf("function copyText("));
+  assert.doesNotMatch(reader, /real-|cross|touch|each|daily/);
+  // A link made before this change, opened now.
+  const page = openPage({ hash: LINK });
+  assert.equal(page.get("leadsPerMonth").value, "800");
+  assert.equal(page.get("targetMinutes").value, "10");
+  assert.equal(page.get("annualGap").textContent, "$903,057");
+  assert.equal(page.get("monthlyGap").textContent, "$75,255");
+  // A link that tries to set the new choices sets nothing.
+  const crafted = openPage({ hash: LINK + "&real-hours-each=each&real-cross-min=1&real-second=1&daily=9-13" });
+  assert.equal(crafted.get("annualGap").textContent, "$903,057");
+  assert.equal(crafted.get("real-hours-each").value, "same");
+  assert.equal(crafted.get("real-cross-min").value, "5");
+});
+
+test("the sample shows each rep within each source, ranked, with thin pairs counted and not ranked", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  assert.equal(page.get("real-cross-save").disabled, false === true);
+  page.get("real-cross-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-cross").hidden, false);
+  assert.equal(page.get("real-cross-title").textContent, "Response time by owner within source");
+  assert.deepEqual(tableRows(page, "real-cross-head"), [["Pair rank", "owner", "source", "Leads", "Median", "Within target", "Never answered"]]);
+  for (const cell of page.get("real-cross-head").children[0].children) assert.equal(cell.scope, "col");
+  const rows = tableRows(page, "real-cross-rows");
+  assert.equal(rows.length, 20);
+  assert.deepEqual(rows[0], ["1", "Rep B", "Event", "10", "6.6 hr", "0%", "0"]);
+  assert.deepEqual(rows[1], ["2", "Rep C", "Web form", "36", "3 hr", "2.8%", "0"]);
+  assert.deepEqual(rows[4], ["5", "Rep E", "Referral", "14", "1.4 hr", "0%", "2"]);
+  assert.deepEqual(rows[19], ["20", "Rep A", "Referral", "11", "19 min", "18.2%", "0"]);
+  assert.equal(page.get("real-cross-top").textContent, "Slowest pair with at least 5 leads: Rep B within Event. 10 leads, a median of 6.6 hr, and 0 never answered.");
+  const note = page.get("real-cross-note").textContent;
+  assert.match(note, /^22 pairs of values hold 363 leads\. 20 pairs are ranked, slowest median first\. 2 pairs have fewer than 5 leads and are not ranked: 2 leads in all, 0 never answered\. The download lists each one with its count\./);
+  assert.match(note, /Within target is the share of all of a pair's leads answered within 5 min, so a lead that was never answered counts as missed\./);
+  // The pairs hold the same leads as either breakdown.
+  const sum = (id, column) => tableRows(page, id).reduce((total, row) => total + Number(row[column]), 0);
+  assert.equal(sum("real-groups-rows", 1), 363);
+  assert.equal(sum("real-sources-rows", 1), 363);
+  assert.equal(sum("real-cross-rows", 3) + 2, 363);
+  assert.equal(sum("real-cross-rows", 6), sum("real-groups-rows", 4));
+
+  // The download has every pair: the ranked ones, then the thin ones with a blank rank.
+  page.get("real-cross-save").fire("click");
+  assert.equal(page.downloads[0].name, "response-time-by-both-groups.csv");
+  assert.equal(page.get("real-cross-save-status").textContent, "Saved response-time-by-both-groups.csv with 22 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Rank", "owner", "source", "Leads", "Answered", "Never answered", "Median (minutes)", "Within target (%)"]);
+  assert.deepEqual(file.rows[0], ["1", "Rep B", "Event", "10", "10", "0", "393.5", "0"]);
+  assert.deepEqual(file.rows.slice(20).map((row) => [row[0], row[2], row[3]]), [["", "(blank)", "1"], ["", "(blank)", "1"]]);
+  assert.equal(file.rows.reduce((total, row) => total + Number(row[3]), 0), 363);
+  rows.forEach((row, index) => assert.deepEqual(file.rows[index].slice(0, 4), row.slice(0, 4)));
+
+  // A higher minimum ranks fewer pairs and says how many leads were set aside.
+  page.pick("real-cross-min", "20");
+  assert.equal(page.get("real-cross-save-status").textContent, "");
+  assert.equal(tableRows(page, "real-cross-rows").length, 7);
+  assert.equal(page.get("real-cross-top").textContent, "Slowest pair with at least 20 leads: Rep C within Web form. 36 leads, a median of 3 hr, and 0 never answered.");
+  assert.match(page.get("real-cross-note").textContent, /7 pairs are ranked, slowest median first\. 15 pairs have fewer than 20 leads and are not ranked: 171 leads in all, 3 never answered\./);
+  page.get("real-cross-save").fire("click");
+  const fewer = parse(page.downloads[1].text);
+  assert.equal(fewer.rows.length, 22);
+  assert.equal(fewer.rows.filter((row) => row[0] === "").length, 15);
+  // A minimum nothing reaches ranks nothing and still counts every lead.
+  page.pick("real-cross-min", "500");
+  assert.equal(page.get("real-cross-wrap").hidden, true);
+  assert.equal(page.get("real-cross-top").textContent, "No pair has 500 leads or more, so nothing is ranked. Lower the fewest leads a pair needs.");
+  assert.match(page.get("real-cross-note").textContent, /0 pairs are ranked, slowest median first\. 22 pairs have fewer than 500 leads and are not ranked: 363 leads in all, 4 never answered\./);
+  page.pick("real-cross-min", "5");
+
+  // The target and business hours move the table the same way they move the breakdowns.
+  page.type("targetMinutes", "60");
+  assert.deepEqual(tableRows(page, "real-cross-rows")[1], ["2", "Rep C", "Web form", "36", "3 hr", "50%", "0"]);
+  page.type("targetMinutes", "5");
+  page.pick("real-hours", "business");
+  assert.deepEqual(tableRows(page, "real-cross-rows")[0], ["1", "Rep E", "Web form", "38", "1.4 hr", "0%", "0"]);
+  assert.match(page.get("real-cross-note").textContent, /Medians are in business hours time\./);
+  page.pick("real-hours", "all");
+
+  // The table needs both lists, and two different columns.
+  page.pick("real-source", -1);
+  assert.equal(page.get("real-cross").hidden, true);
+  assert.equal(page.get("real-cross-save").disabled, true);
+  page.get("real-cross-save").fire("click");
+  page.pick("real-source", 4);
+  assert.equal(page.get("real-cross").hidden, true);
+  page.pick("real-source", 5);
+  page.pick("real-group", -1);
+  assert.equal(page.get("real-cross").hidden, true);
+  page.pick("real-group", "<script>");
+  assert.equal(page.get("real-cross").hidden, true);
+  page.pick("real-group", "4.5");
+  assert.equal(page.get("real-cross").hidden, true);
+  page.pick("real-group", 99);
+  assert.equal(page.get("real-cross").hidden, true);
+  assert.equal(page.downloads.length, 2);
+  // Either order of the two columns works.
+  page.pick("real-group", 5);
+  page.pick("real-source", 4);
+  assert.equal(page.get("real-cross-title").textContent, "Response time by source within owner");
+  assert.equal(tableRows(page, "real-cross-rows")[0].slice(1, 3).join(" / "), "Event / Rep B");
+  // With one column of response times the table is still there.
+  page.pick("real-mode", "column");
+  assert.equal(page.get("real-cross").hidden, false);
+  assert.match(page.get("real-cross-note").textContent, /^22 pairs of values hold 366 leads\./);
+  assertOnlyPlainText(page);
+});
+
+test("the fewest leads a pair needs only accepts a whole number, and nothing is guessed from anything else", () => {
+  assert.match(html, /<input id="real-cross-min" type="number" inputmode="numeric" min="1" max="200000" step="1" value="5" aria-describedby="real-cross-min-help" \/>/);
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  for (const bad of ["", " ", "0", "-3", "2.5", "1e2", "five", "0x10", "200001", "9999999", "<script>alert(1)</script>", "5; DROP", "٥"]) {
+    page.pick("real-cross-min", bad);
+    assert.equal(page.get("real-cross-top").textContent, "The fewest leads a pair needs must be a whole number from 1 to 200000.", `${bad} was used`);
+    assert.equal(page.get("real-cross-min").attributes["aria-invalid"], "true");
+    assert.equal(page.get("real-cross-rows").children.length, 0);
+    assert.equal(page.get("real-cross-wrap").hidden, true);
+    assert.equal(page.get("real-cross-save").disabled, true);
+    page.get("real-cross-save").fire("click");
+    page.get("real-markdown").fire("click");
+    assert.ok(!page.get("real-markdown-box-text").value.includes("Pair rank"));
+  }
+  assert.equal(page.downloads.length, 0);
+  for (const good of ["1", " 7 ", "007", "200000"]) {
+    page.pick("real-cross-min", good);
+    assert.equal(page.get("real-cross-min").attributes["aria-invalid"], "false");
+    assert.match(page.get("real-cross-note").textContent, /^22 pairs of values hold 366 leads\./);
+  }
+  // The typed text is never written to the page.
+  assertOnlyPlainText(page);
+  const app = read("app.js");
+  const part = app.slice(app.indexOf("function renderCross("), app.indexOf("var lastTouches"));
+  assert.match(part, /\/\^\\d\{1,6\}\$\/\.test\(typed\)/);
+  assert.doesNotMatch(part, /textContent = [^;]*typed/);
+});
+
+test("hostile values in both group columns stay plain text in the cross table, its download and the summary", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  const formulas = hostile.concat(["+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "=cmd|' /C calc'!A0"]);
+  const rows = [["=owner" + hostile[0] + "MARK", "@source" + hostile[1] + "MARK", "created_at", "first_response_at"]];
+  formulas.forEach((first, index) => {
+    for (let i = 0; i < 6; i++) rows.push([first + "MARK", formulas[(index + 1) % formulas.length] + "MARK", "2026-03-02 09:00", "2026-03-02 09:3" + i]);
+  });
+  rows.push(["x".repeat(500) + "MARK", "y".repeat(500) + "MARK", "2026-03-02 09:00", ""]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  page.pick("real-mode", "stamps");
+  page.pick("real-created", 2);
+  page.pick("real-responded", 3);
+  page.pick("real-group", 0);
+  page.pick("real-source", 1);
+  assert.equal(page.get("real-cross").hidden, false);
+  assert.equal(page.get("real-cross-title").textContent, "Response time by =owner" + hostile[0] + "MARK within @source" + hostile[1] + "MARK");
+  const body = page.get("real-cross-rows").children;
+  assert.equal(body.length, formulas.length);
+  for (const row of body) {
+    assert.equal(row.children.length, 7);
+    for (const cell of row.children) {
+      assert.ok(["th", "td"].includes(cell.tagName));
+      assert.equal(cell.children.length, 0);
+    }
+    assert.ok(formulas.map((text) => text.trim()).includes(row.children[1].text.replace(/MARK$/, "")));
+  }
+  // A long value is cut on the page.
+  page.pick("real-cross-min", "1");
+  const long = tableRows(page, "real-cross-rows").find((row) => row[1].startsWith("xxx"));
+  assert.deepEqual([long[1], long[2]], ["x".repeat(60) + "...", "y".repeat(60) + "..."]);
+  page.get("real-cross-save").fire("click");
+  const file = page.downloads[0];
+  assert.equal(file.name, "response-time-by-both-groups.csv");
+  const back = parse(file.text);
+  assert.equal(back.ok, true);
+  for (const row of [back.headers].concat(back.rows)) for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/, `${JSON.stringify(cell)} could run as a formula`);
+  assert.equal(back.headers[1], "'=owner" + hostile[0] + "MARK");
+  assert.equal(back.headers[2], "'@source" + hostile[1] + "MARK");
+  assert.ok(back.rows.some((row) => row[1] === "'=HYPERLINK(\"http://example.invalid\")MARK" && row[2] === "'+1+1MARK"));
+  assert.ok(back.rows.some((row) => row[1] === "__proto__MARK" && row[2] === "constructorMARK"));
+  // The summary escapes every value and header.
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.ok(text.includes("| Pair rank | =owner&lt;img src=x onerror="));
+  assert.doesNotMatch(text, /<(?!!-- -->)/);
+  assert.doesNotMatch(text, /[^\\]\]\(|javascript:alert\(4\)\]/);
+  assert.doesNotMatch(text, /@(?!<!-- -->)[A-Za-z0-9]/);
+  assertOnlyPlainText(page, "MARK");
+  assert.equal({}.polluted, undefined);
+});
+
+test("the sample shows who got a second and a third touch, the gaps, and who got one touch and nothing more", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  page.get("real-touches-save").fire("click");
+  assert.equal(page.downloads.length, 0);
+  page.get("real-sample").fire("click");
+  // The two columns are found by name. With one column of response times there is no first response date to count from.
+  assert.deepEqual([page.get("real-second").value, page.get("real-third").value], ["7", "8"]);
+  assert.deepEqual(page.get("real-second").children.map((option) => option.text).slice(0, 2), ["Not used", "lead_id"]);
+  assert.equal(page.get("real-touches").hidden, true);
+  page.pick("real-mode", "stamps");
+  assert.equal(page.get("real-touches").hidden, false);
+  assert.equal(
+    page.get("real-touches-top").textContent,
+    "131 of 356 answered leads got one touch and nothing more, which is 36.8%. 225 got a second touch and 103 a third. The median gap between touches was 2.3 days.",
+  );
+  assert.deepEqual(tableRows(page, "real-touches-rows"), [
+    ["First response", "356", "100%", "Not a gap"],
+    ["Second touch", "225", "63.2%", "1.9 days"],
+    ["Third touch", "103", "28.9%", "3.6 days"],
+  ]);
+  const note = page.get("real-touches-note").textContent;
+  assert.match(note, /^Counts the 356 leads with a response time and readable touch dates\./);
+  assert.match(note, /The median gap between touches is of 328 gaps, both kinds together\./);
+  assert.match(note, /1 lead was left out because a touch date could not be read\. 1 lead was left out because a touch is dated before the one it follows\. 1 lead was left out because a third touch is filled in with no second\./);
+  assert.match(note, /1 lead with a blank first response has a later touch filled in\. Never answered leads are not counted here\./);
+  // It reports and does not judge.
+  assert.match(note, /This table says what happened\. The tool has no view of its own on how many touches is right\./);
+  assert.doesNotMatch(note + page.get("real-touches-top").textContent, /should|benchmark|typical|best practice|industry|recommended|too few|not enough/i);
+  // The leads counted and the leads left out are the 359 with a response time.
+  assert.match(page.get("real-result").textContent, /359 response times worked out/);
+  assert.equal(356 + 1 + 1 + 1, 359);
+
+  // Business hours change the response times and never the gaps.
+  const top = page.get("real-touches-top").textContent;
+  page.pick("real-hours", "business");
+  assert.equal(page.get("real-touches-top").textContent, top);
+  page.pick("real-hours", "all");
+  // The time zone moves every date by the same amount, so the gaps hold.
+  page.pick("real-zone", "-300");
+  assert.equal(page.get("real-touches-top").textContent, top);
+  assert.match(page.get("real-touches-note").textContent, /Times were moved to UTC-05:00/);
+  page.pick("real-zone", "written");
+
+  // The download has one row for each lead counted, with the rep when one is picked.
+  page.get("real-touches-save").fire("click");
+  assert.equal(page.downloads[0].name, "follow-up-touches.csv");
+  assert.equal(page.get("real-touches-save-status").textContent, "Saved follow-up-touches.csv with 356 rows.");
+  const file = parse(page.downloads[0].text);
+  assert.deepEqual(file.headers, ["Row in file", "owner", "Touches", "First to second touch (minutes)", "Second to third touch (minutes)"]);
+  assert.deepEqual(file.rows[0], ["2", "Rep C", "2", "3918", ""]);
+  assert.equal(file.rows.filter((row) => row[2] === "1").length, 131);
+  assert.equal(file.rows.filter((row) => row[2] === "2").length, 225 - 103);
+  assert.equal(file.rows.filter((row) => row[2] === "3").length, 103);
+  for (const row of file.rows) {
+    assert.equal(row[3] === "", row[2] === "1");
+    assert.equal(row[4] === "", row[2] !== "3");
+  }
+  // The four never answered leads and the three left out are not in the file.
+  const listed = new Set(file.rows.map((row) => row[0]));
+  for (const row of ["76", "161", "246", "302", "61", "101", "141"]) assert.ok(!listed.has(row), `row ${row} is in the file`);
+  page.pick("real-group", -1);
+  page.get("real-touches-save").fire("click");
+  assert.deepEqual(parse(page.downloads[1].text).headers, ["Row in file", "Touches", "First to second touch (minutes)", "Second to third touch (minutes)"]);
+  page.pick("real-group", 4);
+
+  // Without the third touch the table has two rows and the third column is not read.
+  page.pick("real-third", -1);
+  assert.deepEqual(tableRows(page, "real-touches-rows"), [
+    ["First response", "357", "100%", "Not a gap"],
+    ["Second touch", "225", "63%", "1.9 days"],
+  ]);
+  // The lead with a third touch and no second is now a lead with one touch.
+  assert.equal(page.get("real-touches-top").textContent, "132 of 357 answered leads got one touch and nothing more, which is 37%. 225 got a second touch. The median gap between touches was 1.9 days.");
+  // A third touch needs a second.
+  page.pick("real-second", -1);
+  assert.equal(page.get("real-touches").hidden, true);
+  page.pick("real-third", 8);
+  assert.equal(page.get("real-touches").hidden, false);
+  assert.equal(page.get("real-touches-top").textContent, "Pick the second touch column to count follow-up. A third touch is only counted after a second.");
+  assert.equal(page.get("real-touches-wrap").hidden, true);
+  assert.equal(page.get("real-touches-save").disabled, true);
+  // The same column twice is refused.
+  for (const [second, third] of [[2, -1], [3, -1], [7, 7], [8, 8], [7, 3]]) {
+    page.pick("real-second", second);
+    page.pick("real-third", third);
+    assert.equal(page.get("real-touches-top").textContent, "Pick a different column for the creation, the first response and each touch.");
+    assert.equal(page.get("real-touches-rows").children.length, 0);
+    assert.equal(page.get("real-touches-save").disabled, true);
+  }
+  // A choice that is not a column is not used.
+  for (const bad of ["<script>", "7.5", "99", "-2", "", "NaN"]) {
+    page.pick("real-second", bad);
+    page.pick("real-third", bad);
+    assert.equal(page.get("real-touches").hidden, true, `${bad} was used`);
+  }
+  // A column with no dates in it counts nothing and says why.
+  page.pick("real-second", 4);
+  page.pick("real-third", -1);
+  assert.equal(page.get("real-touches-top").textContent, "No lead with a response time and readable touch dates was found, so there is no follow-up to count.");
+  assert.equal(page.get("real-touches-note").textContent, "359 leads were left out because a touch date could not be read. 4 leads with a blank first response have a later touch filled in. Never answered leads are not counted here.");
+  assert.equal(page.downloads.length, 2);
+  assertOnlyPlainText(page);
+});
+
+test("the follow-up table is in the Markdown summary, and both new tables are named and can scroll on their own", () => {
+  for (const id of ["real-cross", "real-touches"]) {
+    assert.match(html, new RegExp(`<table id="${id}-table" class="groups" aria-labelledby="${id}-title" aria-describedby="${id}-note">`));
+    assert.match(html, new RegExp(`<div id="${id}-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="${id}-title">`));
+    assert.match(html, new RegExp(`<button type="button" id="${id}-save" class="button" disabled>[^<]{4,}</button>`));
+    assert.match(html, new RegExp(`<span id="${id}-save-status" class="help" role="status"></span>`));
+  }
+  assert.match(html, /<label for="real-second">[^<]+<\/label>\s*<select id="real-second" aria-describedby="real-touch-help"><\/select>/);
+  assert.match(html, /<label for="real-third">[^<]+<\/label>\s*<select id="real-third" aria-describedby="real-touch-help"><\/select>/);
+  const page = openPage();
+  page.get("real-sample").fire("click");
+  page.pick("real-mode", "stamps");
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  assert.ok(
+    text.includes(
+      "**Follow-up after the first response, gaps by the clock**\n\n" +
+        "| Touch | Leads | Share of answered leads | Median gap from the touch before |\n| --- | --- | --- | --- |\n" +
+        "| First response | 356 | 100% | Not a gap |\n| Second touch | 225 | 63.2% | 1.9 days |\n| Third touch | 103 | 28.9% | 3.6 days |\n",
+    ),
+  );
+  assert.ok(text.includes("\n" + page.get("real-touches-top").textContent + "\n"));
+  assert.ok(
+    text.includes(
+      "**Response time by owner within source, slowest median first**\n\n| Pair rank | owner | source | Leads | Median | Within target | Never answered |\n| --- | --- | --- | --- | --- | --- | --- |\n| 1 | Rep B | Event | 10 | 6.6 hr | 0% | 0 |\n",
+    ),
+  );
+  assert.ok(text.includes("\nShowing 5 of 20 ranked pairs.\n"));
+  assert.ok(text.includes("\n" + page.get("real-cross-top").textContent + "\n"));
+  assert.ok(text.includes("\n2 pairs have fewer than 5 leads and are not ranked: 2 leads in all, 0 never answered.\n"));
+  assert.doesNotMatch(text, /\.\.\.\n/);
+  // With the tables off, the summary has neither.
+  page.pick("real-second", -1);
+  page.pick("real-third", -1);
+  page.pick("real-source", -1);
+  page.get("real-markdown").fire("click");
+  const without = page.get("real-markdown-box-text").value;
+  assert.ok(!without.includes("Follow-up") && !without.includes("Pair rank") && !without.includes("got one touch"));
+});
+
+test("hostile text in the touch columns and their names never reaches the page as anything but text", () => {
+  const { parse } = require("../csv.js");
+  const page = openPage();
+  const rows = [["=owner" + hostile[0] + "MARK", "created_at", "first_response_at", "second" + hostile[2] + "MARK", "third" + hostile[1] + "MARK"]];
+  for (let day = 2; day <= 15; day++) {
+    const date = `2026-03-${String(day).padStart(2, "0")}`;
+    rows.push(["=cmd()MARK", date + " 10:00", date + " 10:30", date + " 16:00", day % 2 ? "2026-03-20 09:00" : ""]);
+  }
+  hostile.forEach((text) => rows.push(["okMARK", "2026-03-02 09:00", "2026-03-02 09:30", text + "MARK", text + "MARK"]));
+  rows.push(["okMARK", "2026-03-02 09:00", "", "=1+1MARK", ""]);
+  rows.push(["okMARK", "2026-03-02 09:00", "2026-03-02 09:30", "2026-03-02 10:00" + "9".repeat(5000), ""]);
+  page.load(rows.map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(",")).join("\n"));
+  page.pick("real-mode", "stamps");
+  page.pick("real-created", 1);
+  page.pick("real-responded", 2);
+  page.pick("real-group", 0);
+  // The hostile names still name a second and a third touch, so they are picked. They are only option text.
+  assert.deepEqual([page.get("real-second").value, page.get("real-third").value], ["3", "4"]);
+  assert.equal(page.get("real-touches").hidden, false);
+  assert.deepEqual(tableRows(page, "real-touches-rows"), [
+    ["First response", "14", "100%", "Not a gap"],
+    ["Second touch", "14", "100%", "5.5 hr"],
+    ["Third touch", "7", "50%", "10.7 days"],
+  ]);
+  assert.match(page.get("real-touches-note").textContent, /8 leads were left out because a touch date could not be read\./);
+  assert.match(page.get("real-touches-note").textContent, /1 lead with a blank first response has a later touch filled in\./);
+  // Nothing the table, the sentence or the note says came from the file.
+  for (const id of ["real-touches-top", "real-touches-note", "real-touches-rows", "real-touches-title"]) {
+    assert.ok(!page.get(id).textContent.includes("MARK"));
+    assert.doesNotMatch(page.get(id).textContent, /[<>]|alert|HYPERLINK/);
+  }
+  page.get("real-touches-save").fire("click");
+  const back = parse(page.downloads[0].text);
+  assert.equal(back.rows.length, 14);
+  for (const row of [back.headers].concat(back.rows)) for (const cell of row) assert.doesNotMatch(cell, /^[=+\-@\t\r]/, `${JSON.stringify(cell)} could run as a formula`);
+  assert.equal(back.headers[1], "'=owner" + hostile[0] + "MARK");
+  assert.equal(back.rows[0][1], "'=cmd()MARK");
+  // Only the rep column holds text from the file.
+  for (const row of back.rows) for (const cell of [row[0], row[2], row[3], row[4]]) assert.match(cell, /^[0-9.]*$/);
+  page.get("real-markdown").fire("click");
+  const text = page.get("real-markdown-box-text").value;
+  const part = text.slice(text.indexOf("**Follow-up after"));
+  assert.ok(part.length > 0 && !part.includes("MARK"));
+  assertOnlyPlainText(page, "MARK");
+  assert.equal({}.polluted, undefined);
+});
+
+test("a 200,000 row file fills the cross table and the follow-up table quickly, and the downloads have every row", () => {
+  const { parse } = require("../csv.js");
+  const lines = ["lead_id,created_at,first_response_at,owner,source,second_touch_at,third_touch_at"];
+  const two = (value) => String(value).padStart(2, "0");
+  for (let i = 0; i < 200000; i++) {
+    const day = 1 + (i % 20);
+    const hour = i % 24;
+    const first = `2026-03-${two(day)} ${two(hour)}:${two(i % 60)}`;
+    const second = i % 3 === 0 ? "" : `2026-03-${two(day + 2)} ${two(hour)}:${two(i % 60)}`;
+    const third = i % 3 === 2 ? `2026-03-${two(day + 6)} ${two(hour)}:${two(i % 60)}` : "";
+    lines.push(`L${i},2026-03-${two(day)} ${two(hour)}:00,${i % 50 === 0 ? "" : first},Rep ${i % 300},Source ${i % 7},${second},${third}`);
+  }
+  const page = openPage();
+  page.load(lines.join("\n"));
+  let start = Date.now();
+  page.pick("real-mode", "stamps");
+  const pickMs = Date.now() - start;
+  assert.deepEqual([page.get("real-group").value, page.get("real-source").value, page.get("real-second").value, page.get("real-third").value], ["3", "4", "5", "6"]);
+  assert.equal(page.get("real-cross-rows").children.length, 20);
+  assert.match(page.get("real-cross-note").textContent, /^2,100 pairs of values hold 200,000 leads\. 2,100 pairs are ranked, slowest median first, and the first 20 are shown\. The download has every pair\./);
+  assert.match(page.get("real-touches-top").textContent, /^65,333 of 196,000 answered leads got one touch and nothing more, which is 33\.3%\. 130,667 got a second touch and 65,333 a third\. The median gap between touches was 2 days\.$/);
+  assert.match(page.get("real-touches-note").textContent, /2,666 leads with a blank first response have a later touch filled in\./);
+  start = Date.now();
+  page.get("real-cross-save").fire("click");
+  page.get("real-touches-save").fire("click");
+  const saveMs = Date.now() - start;
+  const pairs = parse(page.downloads[0].text);
+  assert.equal(pairs.rows.length, 2100);
+  assert.equal(pairs.rows.reduce((total, row) => total + Number(row[3]), 0), 200000);
+  assert.equal(page.downloads[1].text.split("\r\n").length, 196001);
+  assert.equal(page.get("real-touches-save-status").textContent, "Saved follow-up-touches.csv with 196,000 rows.");
+  // Generous limits, so a slow test machine does not fail.
+  assert.ok(pickMs < 10000, `filling the tables took ${pickMs} ms`);
+  assert.ok(saveMs < 10000, `two downloads took ${saveMs} ms`);
 });

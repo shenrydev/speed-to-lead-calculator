@@ -1048,23 +1048,24 @@
     byId("real-gaps-save").disabled = false;
   }
 
-  // The hour pickers for business hours. Fixed lists, built once.
-  (function () {
+  // The hour pickers for business hours. Fixed lists, built once: one pair
+  // for hours shared by every work day, and one pair for each day of the week.
+  ["", "-0", "-1", "-2", "-3", "-4", "-5", "-6"].forEach(function (day) {
     for (var hour = 0; hour <= 24; hour++) {
       if (hour < 24) {
         var open = make("option", "", hourName(hour));
         open.value = String(hour);
-        byId("real-open").appendChild(open);
+        byId("real-open" + day).appendChild(open);
       }
       if (hour > 0) {
         var close = make("option", "", hour === 24 ? "12 am, the end of the day" : hourName(hour));
         close.value = String(hour);
-        byId("real-close").appendChild(close);
+        byId("real-close" + day).appendChild(close);
       }
     }
-    byId("real-open").value = "9";
-    byId("real-close").value = "17";
-  })();
+    byId("real-open" + day).value = "9";
+    byId("real-close" + day).value = "17";
+  });
 
   // The time zone picker. A fixed list of offsets, built once.
   window.SpeedToLead.timeZones().forEach(function (zone) {
@@ -1118,7 +1119,43 @@
     return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
   }
 
+  // "Monday to Thursday", "Friday", "Monday, Wednesday and Friday".
+  function dayRun(places) {
+    var names = places.map(function (place) {
+      return DAY_NAMES[place];
+    });
+    if (names.length >= 3 && places[places.length - 1] - places[0] === places.length - 1) return names[0] + " to " + names[names.length - 1];
+    if (names.length === 1) return names[0];
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  // The hours of each work day in words, with days that share hours named
+  // together: "9 am to 5 pm on Monday to Thursday; 9 am to 1 pm on Friday".
+  // When every work day has the same hours the words are the same as for
+  // shared hours.
+  function dailyHours(days, daily) {
+    var found = [];
+    days.forEach(function (on, place) {
+      if (!on) return;
+      var words = hourName(daily[place].start) + " to " + hourName(daily[place].end);
+      for (var i = 0; i < found.length; i++)
+        if (found[i].words === words) {
+          found[i].places.push(place);
+          return;
+        }
+      found.push({ words: words, places: [place] });
+    });
+    if (found.length === 0) return dayList(days);
+    if (found.length === 1) return found[0].words + ", " + dayList(days);
+    return found
+      .map(function (group) {
+        return group.words + " on " + dayRun(group.places);
+      })
+      .join("; ");
+  }
+
   // Two timestamps: the page works out each response time itself.
+  var eachSeeded = false;
   function readStamps() {
     var created = Number(byId("real-created").value);
     var responded = Number(byId("real-responded").value);
@@ -1132,6 +1169,30 @@
     var close = Number(byId("real-close").value);
     byId("real-hours-fields").hidden = !business;
     byId("real-day-fields").hidden = !business || !custom;
+    // Each work day can have its own hours. Only the exact choice "each"
+    // turns that on, and the seven pairs start at the shared hours the first
+    // time it is picked.
+    var each = business && byId("real-hours-each").value === "each";
+    if (each && !eachSeeded) {
+      eachSeeded = true;
+      DAY_NAMES.forEach(function (name, index) {
+        byId("real-open-" + index).value = String(byId("real-open").value);
+        byId("real-close-" + index).value = String(byId("real-close").value);
+      });
+    }
+    // Only one or two digits are read as an hour. Anything else is not a number.
+    function hourFrom(id) {
+      var text = String(byId(id).value);
+      return /^\d{1,2}$/.test(text) ? Number(text) : NaN;
+    }
+    var daily = DAY_NAMES.map(function (name, index) {
+      return { start: hourFrom("real-open-" + index), end: hourFrom("real-close-" + index) };
+    });
+    byId("real-hours-same").hidden = each;
+    byId("real-hours-each-fields").hidden = !each;
+    DAY_NAMES.forEach(function (name, index) {
+      byId("real-each-" + index).hidden = !days[index];
+    });
     // Holidays are typed dates. Only dates that can be read are used, and the
     // note under the field names any entry that could not be.
     var holidays = window.SpeedToLead.parseHolidays(String(byId("real-holidays").value));
@@ -1160,7 +1221,7 @@
         }).length
       : 0;
     var counted =
-      hourName(open) + " to " + hourName(close) + ", " + dayList(days) +
+      (each ? dailyHours(days, daily) : hourName(open) + " to " + hourName(close) + ", " + dayList(days)) +
       (skipped > 0 ? ", skipping " + count.format(skipped) + (skipped === 1 ? " holiday" : " holidays") : "");
     byId("real-hours-help").textContent = business
       ? "Only time from " + counted +
@@ -1170,16 +1231,17 @@
       : "Every minute between the two timestamps counts, nights and weekends included. A lead that arrives at 11 pm and is " +
         "answered at 9 am the next day has a response time of 10 hours.";
     if (created === responded) return { message: "Pick two different columns for the creation and the first response." };
+    var hours = { start: open, end: close, days: days, holidays: holidays.days };
+    if (each) hours.daily = daily;
     var times = window.SpeedToLead.responseTimes(
       realFile.rows.map(function (row) {
         return { created: cellText(row, created), responded: cellText(row, responded) };
       }),
-      business
-        ? { hours: { start: open, end: close, days: days, holidays: holidays.days }, offsetMinutes: realZone }
-        : { offsetMinutes: realZone },
+      business ? { hours: hours, offsetMinutes: realZone } : { offsetMinutes: realZone },
     );
     if (!times.ok) return { message: times.message };
     times.whenColumn = created;
+    times.respondedColumn = responded;
     times.business = business;
     times.counted = counted;
     times.holidayDates = business
@@ -1228,6 +1290,210 @@
   function renderGroups(read, stamps) {
     renderGroupTable(0, read, stamps);
     renderGroupTable(1, read, stamps);
+    renderCross(read, stamps);
+  }
+
+  // The two group by columns crossed: each rep within each source. Shown
+  // when both lists hold a column and the two differ. A value from the file
+  // is only ever placed in a cell as plain text.
+  var lastCross = null;
+  function crossRecords(read, first, second) {
+    return realFile.rows.map(function (row, index) {
+      return { group: cellText(row, first), second: cellText(row, second), minutes: read.minutes[index], never: read.never[index] };
+    });
+  }
+
+  function renderCross(read, stamps) {
+    var box = byId("real-cross");
+    var body = byId("real-cross-rows");
+    var head = byId("real-cross-head");
+    var top = byId("real-cross-top");
+    var note = byId("real-cross-note");
+    lastCross = null;
+    box.hidden = true;
+    body.textContent = "";
+    head.textContent = "";
+    byId("real-cross-save").disabled = true;
+    byId("real-cross-save-status").textContent = "";
+    if (!realFile || !read) return;
+    var first = Number(byId(GROUP_SLOTS[0].pick).value);
+    var second = Number(byId(GROUP_SLOTS[1].pick).value);
+    function usable(column) {
+      return column >= 0 && column < realFile.headers.length && Math.floor(column) === column;
+    }
+    if (!usable(first) || !usable(second) || first === second) return;
+    box.hidden = false;
+    byId("real-cross-wrap").hidden = true;
+    note.textContent = "";
+    // The setting is checked here: one to six digits, used as a whole number.
+    var typed = String(byId("real-cross-min").value).trim();
+    var minLeads = /^\d{1,6}$/.test(typed) ? Number(typed) : NaN;
+    byId("real-cross-min").setAttribute("aria-invalid", minLeads >= 1 && minLeads <= 200000 ? "false" : "true");
+    function short(header) {
+      return header.length > 60 ? header.slice(0, 60) + "..." : header;
+    }
+    var names = [short(realFile.headers[first]), short(realFile.headers[second])];
+    byId("real-cross-title").textContent = "Response time by " + names[0] + " within " + names[1];
+    var target = numberFrom("targetMinutes");
+    var cross = window.SpeedToLead.groupCross(crossRecords(read, first, second), { targetMinutes: target, minLeads: minLeads });
+    if (!cross.ok) {
+      top.textContent = cross.message;
+      return;
+    }
+    var titles = ["Pair rank", names[0], names[1], "Leads", "Median", "Within target", "Never answered"];
+    var line = make("tr");
+    titles.forEach(function (title) {
+      var cell = make("th", "", title);
+      cell.scope = "col";
+      line.appendChild(cell);
+    });
+    head.appendChild(line);
+    var shown = cross.ranked.map(function (pair) {
+      return [
+        count.format(pair.rank),
+        pair.first,
+        pair.second,
+        count.format(pair.leads),
+        pair.median === null ? "None answered" : duration(pair.median),
+        pair.withinTarget === null ? "No target" : percent(pair.withinTarget * 100),
+        count.format(pair.never),
+      ];
+    });
+    shown.forEach(function (cells) {
+      addRow(body, cells);
+    });
+    byId("real-cross-wrap").hidden = shown.length === 0;
+    var slowest = cross.ranked[0];
+    top.textContent = slowest
+      ? "Slowest pair with at least " + leadWord(cross.minLeads) + ": " + slowest.first + " within " + slowest.second + ". " +
+        leadWord(slowest.leads) + ", " +
+        (slowest.median === null ? "none answered" : "a median of " + duration(slowest.median)) + ", and " +
+        count.format(slowest.never) + " never answered."
+      : "No pair has " + leadWord(cross.minLeads) + " or more, so nothing is ranked. Lower the fewest leads a pair needs.";
+    var thin =
+      cross.thinTotal > 0
+        ? count.format(cross.thinTotal) + (cross.thinTotal === 1 ? " pair has" : " pairs have") + " fewer than " + leadWord(cross.minLeads) +
+          " and " + (cross.thinTotal === 1 ? "is" : "are") + " not ranked: " + leadWord(cross.thinLeads) + " in all, " +
+          count.format(cross.thinNever) + " never answered."
+        : "";
+    note.textContent =
+      count.format(cross.pairs) + (cross.pairs === 1 ? " pair" : " pairs") + " of values hold " + leadWord(cross.leads) + ". " +
+      count.format(cross.total) + (cross.total === 1 ? " pair is" : " pairs are") + " ranked, slowest median first" +
+      (cross.total > shown.length ? ", and the first " + count.format(shown.length) + " are shown. The download has every pair." : ".") +
+      (thin ? " " + thin + " The download lists each one with its count." : "") +
+      " Values that differ only in capital letters or outer spaces are counted together." +
+      (isFinite(target)
+        ? " Within target is the share of all of a pair's leads answered within " + duration(target) +
+          ", so a lead that was never answered counts as missed."
+        : "") +
+      (stamps && read.business ? " Medians are in business hours time." : "") +
+      (stamps ? "" : " With one column of response times, a blank response time counts as never answered.") +
+      (cross.skipped > 0
+        ? " " + leadWord(cross.skipped, true) + " left out because " + (cross.skipped === 1 ? "its" : "their") +
+          " response time could not be worked out."
+        : "");
+    realView.cross = { titles: titles, rows: shown.slice(0, 5), total: cross.total, top: top.textContent, thin: thin, business: !!(stamps && read.business) };
+    lastCross = { read: read, first: first, second: second, target: target, minLeads: cross.minLeads };
+    byId("real-cross-save").disabled = false;
+  }
+
+  // Follow-up cadence: how many leads got a second and a third touch after
+  // the first response, and the gaps between touches. Needs two timestamps
+  // and at least the second touch column. Built from numbers the page worked
+  // out, never from the file's text.
+  var lastTouches = null;
+  function touchRecords(last) {
+    return realFile.rows.map(function (row) {
+      return {
+        created: cellText(row, last.created),
+        responded: cellText(row, last.responded),
+        second: cellText(row, last.second),
+        third: last.third >= 0 ? cellText(row, last.third) : "",
+        group: last.group >= 0 ? cellText(row, last.group) : "",
+      };
+    });
+  }
+
+  function renderTouches(read, stamps) {
+    var box = byId("real-touches");
+    var body = byId("real-touches-rows");
+    var top = byId("real-touches-top");
+    var note = byId("real-touches-note");
+    lastTouches = null;
+    box.hidden = true;
+    body.textContent = "";
+    byId("real-touches-save").disabled = true;
+    byId("real-touches-save-status").textContent = "";
+    if (!realFile || !read || !stamps) return;
+    // A column is the place of a header in the file, written in digits. Anything else is "Not used".
+    function columnOf(id) {
+      var text = String(byId(id).value);
+      var column = /^\d{1,6}$/.test(text) ? Number(text) : -1;
+      return column < realFile.headers.length ? column : -1;
+    }
+    var second = columnOf("real-second");
+    var third = columnOf("real-third");
+    if (second < 0 && third < 0) return;
+    box.hidden = false;
+    byId("real-touches-wrap").hidden = true;
+    note.textContent = "";
+    if (second < 0) {
+      top.textContent = "Pick the second touch column to count follow-up. A third touch is only counted after a second.";
+      return;
+    }
+    var picked = [read.whenColumn, read.respondedColumn, second].concat(third >= 0 ? [third] : []);
+    var repeated = picked.some(function (column, index) {
+      return picked.indexOf(column) !== index;
+    });
+    if (repeated) {
+      top.textContent = "Pick a different column for the creation, the first response and each touch.";
+      return;
+    }
+    var group = Number(byId("real-group").value);
+    if (!(group >= 0) || !(group < realFile.headers.length) || Math.floor(group) !== group) group = -1;
+    var last = { created: read.whenColumn, responded: read.respondedColumn, second: second, third: third, group: group, dayFirst: read.dayFirst };
+    var cadence = window.SpeedToLead.followUpCadence(touchRecords(last), { third: third >= 0, dayFirst: read.dayFirst, offsetMinutes: realZone });
+    var left =
+      (cadence.badDates > 0 ? " " + leadWord(cadence.badDates, true) + " left out because a touch date could not be read." : "") +
+      (cadence.backwards > 0 ? " " + leadWord(cadence.backwards, true) + " left out because a touch is dated before the one it follows." : "") +
+      (cadence.gapped > 0 ? " " + leadWord(cadence.gapped, true) + " left out because a third touch is filled in with no second." : "") +
+      (cadence.orphans > 0
+        ? " " + leadWord(cadence.orphans) + " with a blank first response " + (cadence.orphans === 1 ? "has" : "have") +
+          " a later touch filled in. Never answered leads are not counted here."
+        : "");
+    if (!cadence.ok) {
+      top.textContent = cadence.message;
+      note.textContent = left.trim();
+      return;
+    }
+    function gapOf(median) {
+      return median === null ? "No gap to measure" : duration(median);
+    }
+    var shown = [
+      ["First response", count.format(cadence.counted), "100%", "Not a gap"],
+      ["Second touch", count.format(cadence.second), percent(cadence.secondShare * 100), gapOf(cadence.medianSecond)],
+    ];
+    if (cadence.thirdUsed) shown.push(["Third touch", count.format(cadence.third), percent(cadence.thirdShare * 100), gapOf(cadence.medianThird)]);
+    shown.forEach(function (cells) {
+      addRow(body, cells);
+    });
+    byId("real-touches-wrap").hidden = false;
+    top.textContent =
+      count.format(cadence.oneOnly) + " of " + count.format(cadence.counted) + " answered leads got one touch and nothing more, which is " +
+      percent(cadence.oneOnlyShare * 100) + ". " + count.format(cadence.second) + " got a second touch" +
+      (cadence.thirdUsed ? " and " + count.format(cadence.third) + " a third" : "") + "." +
+      (cadence.medianGap === null ? "" : " The median gap between touches was " + duration(cadence.medianGap) + ".");
+    note.textContent =
+      "Counts the " + leadWord(cadence.counted) + " with a response time and readable touch dates. A blank touch means there was none. " +
+      "A gap is the time on the clock from one touch to the next, nights and days off included, whatever is picked in \"Time that counts\". " +
+      "The median gap between touches is of " + count.format(cadence.gaps) + (cadence.gaps === 1 ? " gap" : " gaps") + ", both kinds together." +
+      left +
+      " This table says what happened. The tool has no view of its own on how many touches is right." +
+      (cadence.dayFirst ? " Dates were read as day first." : "") +
+      zoneNote();
+    realView.touches = { top: top.textContent, rows: shown };
+    lastTouches = last;
+    byId("real-touches-save").disabled = false;
   }
 
   function renderGroupTable(slot, read, stamps) {
@@ -1238,7 +1504,7 @@
     lastGroups[slot] = null;
     byId(names.id + "-save").disabled = true;
     byId(names.id + "-save-status").textContent = "";
-    if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length)) return;
+    if (!realFile || !read || !(column >= 0) || !(column < realFile.headers.length) || Math.floor(column) !== column) return;
     // The same column in both lists is shown once, in the first table.
     if (slot === 1 && column === Number(byId(GROUP_SLOTS[0].pick).value)) return;
     var target = numberFrom("targetMinutes");
@@ -1349,7 +1615,7 @@
     byId("real-missed-save-status").textContent = "";
     if (!realFile || !read) return;
     var column = Number(byId("real-group").value);
-    if (!(column >= 0) || !(column < realFile.headers.length)) column = -1;
+    if (!(column >= 0) || !(column < realFile.headers.length) || Math.floor(column) !== column) column = -1;
     var target = numberFrom("targetMinutes");
     // The two orders by group value need a group by column. Without one they are switched off.
     var picker = byId("real-missed-sort");
@@ -1553,6 +1819,7 @@
       renderClock(null);
       renderMissed(null);
       renderTrend(null, -1);
+      renderTouches(null);
       renderStaffHours();
       return;
     }
@@ -1576,6 +1843,7 @@
       renderClock(null);
       renderMissed(null);
       renderTrend(null, -1);
+      renderTouches(null);
       byId("real-result").textContent = read.message;
       return;
     }
@@ -1586,6 +1854,7 @@
     renderBuckets(values, stamps ? read.neverAnswered : null);
     renderMissed(read, stamps);
     renderTrend(read, read.whenColumn, stamps ? read.dayFirst : undefined);
+    renderTouches(read, stamps);
     var target = numberFrom("targetMinutes");
     var stats = window.SpeedToLead.responseStats(values, target, numberFrom("decay"));
     renderClock(stamps ? read : null, stats.ok ? stats : null, target, numberFrom("decay"));
@@ -1650,10 +1919,12 @@
     var responded = byId("real-responded");
     var group = byId("real-group");
     var second = byId("real-source");
-    [select, when, created, responded, group, second].forEach(function (list) {
+    var touchTwo = byId("real-second");
+    var touchThree = byId("real-third");
+    [select, when, created, responded, group, second, touchTwo, touchThree].forEach(function (list) {
       list.textContent = "";
     });
-    [when, group, second].forEach(function (list) {
+    [when, group, second, touchTwo, touchThree].forEach(function (list) {
       var none = make("option", "", "Not used");
       none.value = "-1";
       list.appendChild(none);
@@ -1663,7 +1934,7 @@
     var whenGuess = -1;
     var respondedGuess = -1;
     parsed.headers.forEach(function (header, index) {
-      [select, when, created, responded, group, second].forEach(function (list) {
+      [select, when, created, responded, group, second, touchTwo, touchThree].forEach(function (list) {
         var option = make("option", "", header);
         option.value = String(index);
         list.appendChild(option);
@@ -1685,6 +1956,10 @@
     var grouped = window.SpeedToLead.guessGroupColumns(parsed.headers, [timeColumn, whenGuess, respondedGuess]);
     group.value = String(grouped.owner);
     second.value = String(grouped.source);
+    // A second and a third touch are found the same way, by name alone.
+    var touches = window.SpeedToLead.guessTouchColumns(parsed.headers, [timeColumn, whenGuess, respondedGuess, grouped.owner, grouped.source]);
+    touchTwo.value = String(touches.second);
+    touchThree.value = String(touches.third);
     when.value = String(whenGuess);
     created.value = String(whenGuess === -1 ? 0 : whenGuess);
     responded.value = String(respondedGuess === -1 ? Math.min(1, parsed.headers.length - 1) : respondedGuess);
@@ -1693,8 +1968,9 @@
 
   // A small made-up file, so the tools can be tried without real data. Four
   // weeks of leads: fast in working hours, slow at night and on weekends,
-  // with a made-up owner and source on each. The numbers come from fixed
-  // sequences, so the sample is the same each time.
+  // with a made-up owner and source on each, and a made-up second and third
+  // touch on some. The numbers come from fixed sequences, so the sample is
+  // the same each time.
   function sampleCsv() {
     function sequence(seed) {
       return function () {
@@ -1704,6 +1980,7 @@
     }
     var next = sequence(20260302);
     var extra = sequence(20260329);
+    var later = sequence(20260405);
     function two(value) {
       return (value < 10 ? "0" : "") + value;
     }
@@ -1717,7 +1994,7 @@
     // Each owner answers at a different pace in working hours.
     var owners = [["Rep A", 0.5], ["Rep B", 0.8], ["Rep C", 1], ["Rep D", 1.6], ["Rep E", 2.6]];
     var sourceNames = ["Web form", "Paid search", "Referral", "Event"];
-    var rows = [["lead_id", "email", "created_at", "first_response_at", "owner", "source", "response_minutes"]];
+    var rows = [["lead_id", "email", "created_at", "first_response_at", "owner", "source", "response_minutes", "second_touch_at", "third_touch_at"]];
     for (var day = 0; day < 28; day++) {
       var weekday = day % 7; // the sample starts on Monday 2 March 2026
       var leads = weekday < 5 ? 14 + Math.floor(next() * 5) : 5 + Math.floor(next() * 3);
@@ -1734,7 +2011,14 @@
         );
         var created = Date.UTC(2026, 2, 2 + day, hour, minute);
         var id = rows.length;
-        rows.push(["L-" + (1000 + id), "lead" + id + "@sample.example", stamp(created), stamp(created + wait * 60000), owner[0], source, wait]);
+        // Some leads get a second touch one to three days after the first
+        // response, and some of those a third, two to five days after that.
+        var second = later() < 0.6 ? created + wait * 60000 + Math.round(1440 + later() * 2880) * 60000 : null;
+        var third = second !== null && later() < 0.45 ? second + Math.round(2880 + later() * 4320) * 60000 : null;
+        rows.push([
+          "L-" + (1000 + id), "lead" + id + "@sample.example", stamp(created), stamp(created + wait * 60000), owner[0], source, wait,
+          second === null ? "" : stamp(second), third === null ? "" : stamp(third),
+        ]);
       }
     }
     // Rows with gaps and slips, as a real export would have.
@@ -1743,7 +2027,16 @@
     [75, 160, 245, 301].forEach(function (index) {
       rows[index][3] = ""; // never answered
       rows[index][6] = "";
+      if (index !== 245) rows[index][7] = rows[index][8] = ""; // one keeps a later touch with no first response
     });
+    rows[245][7] = stamp(Date.UTC(2026, 2, 21, 10, 0));
+    rows[245][8] = "";
+    rows[60][7] = "not logged"; // a touch date that cannot be read
+    rows[60][8] = "";
+    rows[100][7] = stamp(Date.UTC(2026, 2, 1, 9, 0)); // a second touch dated before the first response
+    rows[100][8] = "";
+    rows[140][7] = ""; // a third touch with no second
+    rows[140][8] = stamp(Date.UTC(2026, 3, 2, 11, 0));
     rows[200][3] = stamp(Date.UTC(2026, 2, 1, 8, 0)); // a first response dated before the lead was created
     rows[200][6] = "";
     rows[50][5] = "web form ";
@@ -1826,6 +2119,32 @@
   byId("real-sources-save").addEventListener("click", function () {
     var rows = groupRows(1);
     if (rows) saveCsv(rows, "response-time-by-second-group.csv", "real-sources-save-status");
+  });
+  byId("real-cross-save").addEventListener("click", function () {
+    if (!lastCross || !realFile) return;
+    // The page shows the first 20 ranked pairs. The file has every pair.
+    var cross = window.SpeedToLead.groupCross(crossRecords(lastCross.read, lastCross.first, lastCross.second), {
+      targetMinutes: lastCross.target,
+      minLeads: lastCross.minLeads,
+      limit: MAX_ROWS,
+    });
+    if (!cross.ok) return;
+    var rows = window.SpeedToLead.crossExport(cross, realFile.headers[lastCross.first], realFile.headers[lastCross.second]);
+    saveCsv(rows, "response-time-by-both-groups.csv", "real-cross-save-status");
+  });
+  byId("real-touches-save").addEventListener("click", function () {
+    if (!lastTouches || !realFile) return;
+    // One row for each lead counted, in the order of the file.
+    var cadence = window.SpeedToLead.followUpCadence(touchRecords(lastTouches), {
+      third: lastTouches.third >= 0,
+      dayFirst: lastTouches.dayFirst,
+      offsetMinutes: realZone,
+      grouped: lastTouches.group >= 0,
+      limit: MAX_ROWS,
+    });
+    if (!cadence.ok) return;
+    var rows = window.SpeedToLead.cadenceExport(cadence, lastTouches.group >= 0 ? realFile.headers[lastTouches.group] : "");
+    saveCsv(rows, "follow-up-touches.csv", "real-touches-save-status");
   });
   byId("staff-hours-save").addEventListener("click", function () {
     if (!lastStaffPlan) return;
@@ -1991,6 +2310,21 @@
           more: view.total > groups.length ? "Showing " + groups.length + " of " + count.format(view.total) + " values." : "",
         });
       });
+      if (realView.cross) {
+        if (realView.cross.rows.length)
+          tables.push({
+            caption:
+              "Response time by " + realView.cross.titles[1] + " within " + realView.cross.titles[2] + ", slowest median first" +
+              (realView.cross.business ? ", in business hours time" : ""),
+            headers: realView.cross.titles,
+            rows: realView.cross.rows,
+            more:
+              realView.cross.total > realView.cross.rows.length
+                ? "Showing " + realView.cross.rows.length + " of " + count.format(realView.cross.total) + " ranked pairs."
+                : "",
+          });
+        fileNotes.push(realView.cross.top, realView.cross.thin);
+      }
       if (realView.grid && realView.grid.rows.length) {
         tables.push({
           caption: "Response time by day and hour of arrival" + (stats.business ? ", in business hours time" : ""),
@@ -2027,6 +2361,14 @@
               : "",
         });
         fileNotes.push(realView.trend.line);
+      }
+      if (realView.touches) {
+        tables.push({
+          caption: "Follow-up after the first response, gaps by the clock",
+          headers: ["Touch", "Leads", "Share of answered leads", "Median gap from the touch before"],
+          rows: realView.touches.rows,
+        });
+        fileNotes.push(realView.touches.top);
       }
       sections.push({ heading: stats.sample ? "Lead file (made-up sample)" : "Lead file", items: facts, tables: tables, notes: fileNotes });
     }

@@ -174,6 +174,21 @@
                     written unless you pick a time zone below. A blank first response counts as never answered. A row where a date
                     cannot be read, or the response is before the creation, is left out and counted.
                   </p>
+                  <div class="pair">
+                    <div class="field">
+                      <label for="real-second">Second touch column (optional)</label>
+                      <select id="real-second" aria-describedby="real-touch-help"></select>
+                    </div>
+                    <div class="field">
+                      <label for="real-third">Third touch column (optional)</label>
+                      <select id="real-third" aria-describedby="real-touch-help"></select>
+                    </div>
+                  </div>
+                  <p class="help" id="real-touch-help">
+                    If the file has the date and time of a second and a third touch, pick them to
+                    see how many leads got a follow-up after the first response, and how long the
+                    gaps were. "Not used" leaves the follow-up table off.
+                  </p>
                   <div class="field">
                     <label for="real-hours">Time that counts</label>
                     <select id="real-hours" aria-describedby="real-hours-help">
@@ -182,7 +197,7 @@
                     </select>
                   </div>
                   <div id="real-hours-fields" hidden>
-                    <div class="pair">
+                    <div class="pair" id="real-hours-same">
                       <div class="field">
                         <label for="real-open">Business hours start</label>
                         <select id="real-open"></select>
@@ -230,6 +245,90 @@
                         <div class="check">
                           <input id="real-day-6" type="checkbox" />
                           <label for="real-day-6">Sunday</label>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="real-hours-each">Hours on each work day</label>
+                      <select id="real-hours-each" aria-describedby="real-hours-each-help">
+                        <option value="same">The same hours on every work day</option>
+                        <option value="each">Different hours for each day</option>
+                      </select>
+                      <p class="help" id="real-hours-each-help">
+                        Pick "Different hours for each day" if, say, Friday ends early or
+                        Saturday is a short day. Each work day then gets its own start and end,
+                        and they begin at the hours set above.
+                      </p>
+                    </div>
+                    <div id="real-hours-each-fields" hidden>
+                      <div class="pair" id="real-each-0">
+                        <div class="field">
+                          <label for="real-open-0">Monday start</label>
+                          <select id="real-open-0"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-0">Monday end</label>
+                          <select id="real-close-0"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-1">
+                        <div class="field">
+                          <label for="real-open-1">Tuesday start</label>
+                          <select id="real-open-1"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-1">Tuesday end</label>
+                          <select id="real-close-1"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-2">
+                        <div class="field">
+                          <label for="real-open-2">Wednesday start</label>
+                          <select id="real-open-2"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-2">Wednesday end</label>
+                          <select id="real-close-2"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-3">
+                        <div class="field">
+                          <label for="real-open-3">Thursday start</label>
+                          <select id="real-open-3"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-3">Thursday end</label>
+                          <select id="real-close-3"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-4">
+                        <div class="field">
+                          <label for="real-open-4">Friday start</label>
+                          <select id="real-open-4"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-4">Friday end</label>
+                          <select id="real-close-4"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-5">
+                        <div class="field">
+                          <label for="real-open-5">Saturday start</label>
+                          <select id="real-open-5"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-5">Saturday end</label>
+                          <select id="real-close-5"></select>
+                        </div>
+                      </div>
+                      <div class="pair" id="real-each-6">
+                        <div class="field">
+                          <label for="real-open-6">Sunday start</label>
+                          <select id="real-open-6"></select>
+                        </div>
+                        <div class="field">
+                          <label for="real-close-6">Sunday end</label>
+                          <select id="real-close-6"></select>
                         </div>
                       </div>
                     </div>
@@ -380,6 +479,30 @@
                   <span id="real-sources-save-status" class="help" role="status"></span>
                 </div>
               </div>
+              <div id="real-cross" hidden>
+                <h3 id="real-cross-title">Response time by both groups</h3>
+                <p id="real-cross-top" class="heat-slowest" aria-live="polite"></p>
+                <div class="field">
+                  <label for="real-cross-min">Fewest leads a pair needs to be ranked</label>
+                  <input id="real-cross-min" type="number" inputmode="numeric" min="1" max="200000" step="1" value="5" aria-describedby="real-cross-min-help" />
+                  <p class="help" id="real-cross-min-help">
+                    A pair is one value from each group by column, such as one rep and one
+                    source. A pair with fewer leads is not ranked, so one or two leads do not
+                    look like a pattern. It is still counted under the table and in the download.
+                  </p>
+                </div>
+                <div id="real-cross-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-cross-title">
+                  <table id="real-cross-table" class="groups" aria-labelledby="real-cross-title" aria-describedby="real-cross-note">
+                    <thead id="real-cross-head"></thead>
+                    <tbody id="real-cross-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-cross-note"></p>
+                <div class="downloads">
+                  <button type="button" id="real-cross-save" class="button" disabled>Download both groups as CSV</button>
+                  <span id="real-cross-save-status" class="help" role="status"></span>
+                </div>
+              </div>
               <div id="real-missed" hidden>
                 <h3 id="real-missed-title">Leads that missed the target</h3>
                 <p id="real-missed-count" class="heat-slowest" aria-live="polite"></p>
@@ -489,6 +612,28 @@
                 <div class="downloads">
                   <button type="button" id="real-trend-save" class="button" disabled>Download weeks as CSV</button>
                   <span id="real-trend-save-status" class="help" role="status"></span>
+                </div>
+              </div>
+              <div id="real-touches" hidden>
+                <h3 id="real-touches-title">Follow-up after the first response</h3>
+                <p id="real-touches-top" class="heat-slowest" aria-live="polite"></p>
+                <div id="real-touches-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="real-touches-title">
+                  <table id="real-touches-table" class="groups" aria-labelledby="real-touches-title" aria-describedby="real-touches-note">
+                    <thead>
+                      <tr>
+                        <th scope="col">Touch</th>
+                        <th scope="col">Leads</th>
+                        <th scope="col">Share of answered leads</th>
+                        <th scope="col">Median gap from the touch before</th>
+                      </tr>
+                    </thead>
+                    <tbody id="real-touches-rows"></tbody>
+                  </table>
+                </div>
+                <p class="help" id="real-touches-note"></p>
+                <div class="downloads">
+                  <button type="button" id="real-touches-save" class="button" disabled>Download follow-up as CSV</button>
+                  <span id="real-touches-save-status" class="help" role="status"></span>
                 </div>
               </div>
             </details>
