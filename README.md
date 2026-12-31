@@ -320,7 +320,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 246 tests.
+There are 249 tests.
 
 ## Files
 
